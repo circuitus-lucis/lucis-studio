@@ -39,3 +39,7 @@ AI Agent 原生的宣告式本地影音剪輯工作台（IG Reels、Stories、Sh
 - 響度：每支原始檔先各自調到 -16 LUFS（`talkcut` 自動處理）。
 - 版型、字幕位置、安全區與字卡樣式因分線而異，以該專案對應的 `_profiles/<profile>/profile.md` 與 `04_edit/edit_config.json` 為準。
 - IG Reels 長度上限：待確認；IG Story（限時動態）上限 60 秒。
+
+## 版本更新與 Release Note 紀律
+- 每次對工作台工具（`scripts/`）、分線規範（`_profiles/`）、技能（`.claude/skills/`）或本文件進行有感更新並推送至 GitHub 時，**必須同步更新 [CHANGELOG.md](CHANGELOG.md)**，依 `Added / Changed / Fixed` 清楚條列改動與原因。
+- 累積到一個版本里程碑（或使用者要求發版／push 更新）時，以 Semantic Versioning（`vMAJOR.MINOR.PATCH`）打 tag 並用 `gh release create` 建立對應的 GitHub Release Notes（內容精簡對齊 `CHANGELOG.md`）。

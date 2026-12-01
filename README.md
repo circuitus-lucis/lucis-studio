@@ -1,18 +1,70 @@
 # Lucis Studio
 
-**AI Agent 原生的宣告式本地影音剪輯工作台**（Agent-Native, Local-First, Declarative Video Production Harness）。
+> **AI Agent 原生的宣告式本地影音剪輯工作台**  
+> *Agent-Native, Local-First, Declarative Video Production Harness*
 
 由 [巡曦創意顧問工作室（circuitus-lucis）](https://github.com/circuitus-lucis) 建置維護。
-核心分工：**AI 負責從素材盤點、紙上剪輯、粗剪驗剪點、字幕、圖片資訊卡、動畫與配樂一路做到成片；人類只負責確認方向與審片。**
+
+Lucis Studio 不是傳統時間軸剪輯軟體，也不是零散的 FFmpeg 指令集——它是一套為 **AI Agent（Claude Code、Antigravity 等）設計的影音剪輯 Harness**。  
+分工原則只有一句話：**AI 從原始素材一路做到成片並完成自我品管；你只負責確認方向與審片。**
 
 ---
 
-## 核心理念
+## 為什麼需要這套工作台？
 
-1. **規格即時間軸（Spec-as-Timeline）**：所有剪法、版型、字幕、動畫與運鏡都以純文字規格驅動（`取捨.json`、`edit_config.json`、`字幕稿.txt`、`動畫表.json`、`shot_*.json`），AI 看得懂、改得動，成片完全可重建。
-2. **多風格分線隔離（`_profiles/`）**：不同拍攝比例、平台安全區、節奏與美學規範獨立存放在 `_profiles/<profile>/`，開案鎖定分線，避免不同系列上下文互染。
-3. **先定內容、再做包裝**：盤點 → 提案 → 紙上剪輯（審文字稿）→ 粗剪與剪點能量曲線驗證（`verify`）→ 鎖定剪輯 → 字幕／資訊卡／動畫／配樂。
-4. **Local-First 與首尾閘口（Lifecycle Gates）**：全程本機執行（Whisper + FFmpeg + ImageMagick + HyperFrames），原始素材 `00_raw/` 嚴格唯讀、個人素材與封存檔完全由 `.gitignore` 隔離，不上傳任何私人影音。
+傳統剪輯軟體（Premiere / DaVinci / CapCut）把剪輯決策鎖在黑盒專案檔裡，AI 看不見也改不動；而讓 AI 每次重寫一長串 `ffmpeg` 指令，又容易因為上下文混亂、切到半個字、音量爆掉、風格跑偏而反覆返工。
+
+Lucis Studio 透過四個設計解法打破這個僵局：
+
+1. **規格即時間軸（Spec-as-Timeline）**  
+   把剪法、版型、字幕、圖片資訊卡、疊加動畫與運鏡全部抽象為可讀可改的純文字規格（`取捨.json`、`edit_config.json`、`字幕稿.txt`、`動畫表.json`、`shot_*.json`）。要改片一律先改規格再重跑，成片 100% 可重建、可追蹤。
+2. **多風格分線隔離（`_profiles/`）**  
+   不同拍攝比例（16:9 / 9:16）、平台安全區（IG Story vs Reels）、倍速節奏、音訊 EQ 與字卡美學各自打包在 `_profiles/<profile>/`。開案鎖定分線後，AI 只讀通用憲法＋該分線規範，**多系列並行絕不串台**。
+3. **先定內容，再做包裝（Content Before Packaging）**  
+   文字最便宜，影片與動畫最貴。流程強制鎖死：**開案訪談 → 盤點 → 提案 → 紙上剪輯（含前情斷點檢查）→ 粗剪與剪點驗證 → 鎖定剪輯 → 字幕 → 資訊卡／動畫 → 配樂 → 發布收尾**。
+4. **把剪輯師的品管直覺寫成自動化自檢（Built-in QA）**  
+   - **剪點驗證（`talkcut verify`）**：每個接點用三個錯開視窗重新辨識，交叉比對字幕稿與原始逐字稿抓出切字／殘音，直接拉出 10ms 音訊能量曲線給出低能量建議剪點（避開 Whisper DTW 延遲 `0.15–0.25s` 的坑）。
+   - **室內低頻清理（`voice_eq`）**：咖啡廳／室內近桌收音先濾掉冷氣與桌面 `<160Hz` 低頻轟鳴，再做 EBU R128 `-16 LUFS` 響度統一，不再出現「拉音量把底噪拉爆」的問題。
+   - **座標格線擺位（`talkcut grid`）**：抽幀疊上 100px 座標格線與字幕區導線，讓 AI 看圖精準擺放 9:16 圖片資訊卡與字卡，不遮臉、不撞字幕、不壓 IG 介面。
+   - **Local-First 與唯讀保護**：全程本機運行，零雲端上傳、零月費；原始素材 `00_raw/` 嚴格唯讀，個人素材與專案檔案完全由 `.gitignore` 隔離。
+
+---
+
+## 適用場景與邊界
+
+Lucis Studio 很清楚自己的主場與極限：
+
+- **最適合（90% 自動化主場）**：口播短影、限時動態（Stories）、知識分享、經驗／心路歷程、QA 問答、幕後操作解說、訪談精華切片、搭配圖片資訊卡／概念動畫或 SVG 動態插畫的直式內容。
+- **不硬拚（交回專業 NLE）**：高度依賴藝術家即時手感與視覺情緒呼吸的類型——例如電影級調色、複雜音樂卡點旅行 Vlog、多軌視覺特效廣告片。
+
+---
+
+## 完整人機協作流程
+
+```mermaid
+flowchart LR
+    A["1. 開案訪談<br/>new-reel-project"] --> B["2. 標準建案<br/>init_project.py"]
+    B --> C["3. 盤點與提案<br/>ffprobe + Whisper"]
+    C --> D["4. 紙上剪輯<br/>取捨.json + 審文字稿"]
+    D --> E["5. 粗剪與驗剪點<br/>render + verify"]
+    E --> F["6. 字幕與包裝<br/>subtitle + grid + animate + music"]
+    F --> G["7. 抽幀自檢交片<br/>使用者審片發布"]
+    G --> H["8. 發布後收尾<br/>archive_project.py"]
+```
+
+---
+
+## 內建風格分線（`_profiles/`）
+
+| 分線 | 適用情境 | 版型與節奏 | 預設包裝與特色 |
+|---|---|---|---|
+| **`story-9x16`** | 質感限時動態（≤ 60s） | 9:16 滿版（`cover`）、1.0x 原速、溫和切長停頓或一鏡到底 | 上下 8:2 微陰影字幕（`Y=1470`）、直角微陰影圖片資訊卡（右上／左右對稱）、`voice_eq: mild`、無行銷黃字 CTA |
+| **`lifestyle-9x16`** | 生活感口說 Reels（分享／心路／QA） | 9:16 滿版（`cover`）、1.0x 原速 | 下方安全區 8:2 微陰影字幕（`Y=1390` 避開 Reels 底部文案與右側按鈕）、圖片資訊卡 ＋ 9:16 毛玻璃特效字卡 ＋ 配樂閃避人聲 |
+| **`talking-16x9`** | 知識／觀點口播系列（16:9 自拍） | 16:9 置中黑底（`letterbox`, `Y 520–1128`）、1.25x 緊湊切靜音 | 字幕 `Y=1160`、上方純黑區 `#band` HyperFrames 概念動畫 |
+| **`svg-scene`** | 《SVG 動畫圖鑑》互動場景片段 | 9:16 運鏡錄製（1600×600 座標系）、30fps 靜音軌 | 虛擬時鐘逐幀錄製、支援按鈕表演觸發與 `cx/cy/zoom/ease` 運鏡、自動附 CC BY 4.0 標註 |
+
+> **如何擴充自己的平台或客戶分線？**  
+> 直接在 `_profiles/` 下新增一個資料夾（放入 `profile.md`、`brief.md`、`edit_config.json`，視需要附 `overlay_template.html`），`init_project.py` 會自動偵測並納入可用分線清單，完全不用改程式。
 
 ---
 
@@ -20,74 +72,77 @@
 
 ```text
 lucis-studio/
-├── CLAUDE.md                        # 工作台共通憲法與開案／收尾閘口規則
+├── CLAUDE.md                        # 工作台憲法、開案／收尾閘口與 Release Note 紀律
+├── CHANGELOG.md                     # 版本更新紀錄（Keep a Changelog）
 ├── .claude/
 │   ├── settings.json                # 禁止 AI 修改 projects/**/00_raw/**
 │   └── skills/
 │       ├── new-reel-project/        # 新專案初次訪談閘口（Intake Gate）
 │       ├── talking-head-reel/       # 口播素材 → 成片完整 SOP
 │       └── svg-scene-reel/          # SVG 動畫圖鑑場景錄製 SOP
-├── _profiles/                       # 多風格分線設定（各自獨立上下文）
-│   ├── story-9x16/                  # 9:16 質感限時動態（≤ 60s、8:2 字幕、圖片資訊卡）
-│   ├── lifestyle-9x16/              # 9:16 生活感口說 Reels（分享／QA、字卡＋配樂）
-│   ├── talking-16x9/                # 16:9 橫拍口播黑底系列（1.25x、上方概念動畫）
-│   └── svg-scene/                   # SVG 互動插畫場景錄製（9:16 運鏡）
+├── _profiles/                       # 多風格分線設定（獨立上下文）
+│   ├── story-9x16/
+│   ├── lifestyle-9x16/
+│   ├── talking-16x9/
+│   └── svg-scene/
 ├── scripts/
-│   ├── init_project.py              # 標準開案建置資料夾架構
-│   ├── archive_project.py           # 發布後清理冗餘重剪檔並封存至 _archive/
-│   ├── talkcut/talkcut.py           # 口播剪輯核心引擎（轉錄／切段／響度與清低頻 EQ／驗剪點／字幕／圖卡動畫／配樂／座標格線）
-│   ├── svgreel/svgreel.py           # SVG 場景虛擬時鐘逐幀錄製工具
+│   ├── init_project.py              # 依分線建立標準化新專案骨架
+│   ├── archive_project.py           # 發布後乾跑預覽、trash 清理冗餘檔並封存至 _archive/
+│   ├── talkcut/talkcut.py           # 口播剪輯核心引擎
+│   ├── svgreel/svgreel.py           # SVG 場景虛擬時鐘逐幀錄製引擎
 │   └── hyperframes/                 # HyperFrames 透明疊加動畫樣板與固定版本 CLI
-├── _library/                        # （不進 git）跨專案共用 Whisper 模型、配樂、字型、SVG 快取
-├── projects/                        # （不進 git）進行中專案
-└── _archive/                        # （不進 git）已發布封存專案
+├── _library/                        # （gitignored）Whisper 模型、配樂、字型、SVG 快取
+├── projects/                        # （gitignored）進行中專案
+└── _archive/                        # （gitignored）已發布封存專案
 ```
 
 ---
 
-## 核心工具鏈
+## 工具指令速查
 
-### 1. 開案與收尾 Harness
+### 開案與收尾 Harness
 ```bash
-# 查看所有可用風格分線
+# 列出所有可用風格分線
 python3 -I scripts/init_project.py --list
 
 # 建立新專案標準資料夾架構
 python3 -I scripts/init_project.py story-9x16 "日常分享限動" --prompt "本片專有名詞"
 
-# 專案確認發布後：先乾跑預覽清理清單，確認後加 --apply 以 trash 清理並封存至 _archive/
+# 發布後收尾：先乾跑預覽，確認留刪清單後再加 --apply 清理並封存至 _archive/
 python3 -I scripts/archive_project.py projects/2026-12_日常分享限動 --keep v04_定稿.mp4
 python3 -I scripts/archive_project.py projects/2026-12_日常分享限動 --keep v04_定稿.mp4 --apply
 ```
 
-### 2. 口播剪輯引擎 `talkcut.py`
+### 口播剪輯引擎 `scripts/talkcut/talkcut.py`
 | 子指令 | 功能 |
 |---|---|
-| `transcribe` | 使用本機 `whisper-cli` + DTW 產生帶逐字時間的 JSON 逐字稿 |
-| `islands` | 依每支檔案動態門檻切出說話片段（支援 `silence_cut.enabled: false` 保留一鏡到底），套用 `取捨.json` |
-| `table` | 產出影格對齊的 `剪輯表.csv` |
-| `render` | 前置人聲低頻清理（`voice_eq: mild / cafe`）＋ EBU R128 `-16 LUFS` 響度統一 ＋ `letterbox / cover / contain` 版型輸出 |
-| `verify` | 每個接點以三個錯開視窗重辨識，抓切字／殘音並附上 10ms 能量曲線與建議剪點 |
-| `align` / `subtitle` | 字幕稿對齊原始檔逐字時間，以 ImageMagick 繪製透明 `PNG32` 描邊＋微陰影字卡燒錄 |
-| `grid` | 抽幀繪製 100px 座標格線與字幕區導線，方便 9:16 圖片資訊卡避開人臉精準擺位 |
-| `animate` | 依 `動畫表.json` 混排疊加透明 ProRes 4444 動畫（HyperFrames）與圖片資訊卡（PNG/JPG/WebP） |
-| `music` | 自動循環／截斷配樂，支援說話側鏈壓低音量（ducking）與片尾淡出 |
+| `transcribe <專案>` | 本機 `whisper-cli` + DTW 產生帶逐字時間的 JSON 逐字稿 |
+| `islands <專案>` | 依每支檔案動態音量門檻切段（支援 `silence_cut.enabled: false` 一鏡到底），套用 `取捨.json` |
+| `table <專案>` | 產出對齊影格格點的 `剪輯表.csv` |
+| `render <專案> <vNN_描述>` | 前置低頻清理（`voice_eq: off / mild / cafe`）＋ `-16 LUFS` 響度統一 ＋ 版型合成（`letterbox / cover / contain`） |
+| `verify <專案> <成片名>` | 接點三視窗重辨識，抓出切字／殘音並輸出 10ms 能量曲線與建議剪點 |
+| `words <專案> <起> <迄>` | 查詢成片區間的逐字時間（對齊動畫／圖卡用） |
+| `align <專案> <成片名>` | 將校對後的 `字幕稿.txt` 對回原始檔逐字時間，產出 `字幕.srt` 與 `逐句時間軸.md` |
+| `subtitle <專案> <來源> <輸出>` | ImageMagick 繪製透明 `PNG32` 描邊＋微陰影字幕並燒錄（超寬自動中止防切字） |
+| `grid <專案> <成片名> [秒數]` | 抽幀繪製 100px 座標格線與字幕區導線，方便 9:16 擺放資訊卡與字卡 |
+| `animate <專案> <來源> <輸出>` | 依 `動畫表.json` 混排疊加透明 ProRes 4444 動畫與圖片資訊卡（PNG/JPG/WebP） |
+| `music <專案> <來源> <輸出>` | 自動循環／截斷配樂，支援說話側鏈閃避（ducking）與片尾淡出 |
 
 ---
 
 ## 本機環境需求（macOS）
 
 - **Python 3.10+**
-- **FFmpeg / FFprobe**（`brew install ffmpeg`）
-- **whisper.cpp**（`whisper-cli`）與 `ggml-large-v3-turbo.bin` 放至 `_library/whisper-models/`
-- **ImageMagick 7**（`brew install imagemagick`）
-- **Node.js ≥ 22**（使用 HyperFrames 時於 `scripts/hyperframes/` 執行 `npm install`）
+- **FFmpeg / FFprobe**：`brew install ffmpeg`
+- **whisper.cpp**：`brew install whisper-cpp`，並下載 `ggml-large-v3-turbo.bin` 至 `_library/whisper-models/`
+- **ImageMagick 7**：`brew install imagemagick`
+- **Node.js ≥ 22**：使用 HyperFrames 疊加動畫時於 `scripts/hyperframes/` 執行 `npm install`
 - **GitHub CLI (`gh`)** 與 headless browser（僅使用 `svgreel.py` 時需要）
-- **macOS `trash`**（內建 `/usr/bin/trash`，用於安全清理）
+- **macOS `trash`**（內建 `/usr/bin/trash`，所有清理皆移至垃圾桶而非不可逆 `rm`）
 
 ---
 
-## 授權與隱私說明
+## 隱私與版本紀錄
 
-- 本倉庫僅包含工作台工具、設定範本與 AI Agent 操作規範（Skills / Harness）。
-- 所有個人原始素材、圖片、逐字稿、中繼剪輯片段與成片皆透過 `.gitignore` 排除，不會提交至版本庫。
+- `.gitignore` 預設完整排除 `projects/`、`_archive/`、`_library/` 與所有影音圖片檔案，確保倉庫永遠只管理工作台工具、規範與樣板。
+- 所有版本演進詳見 [CHANGELOG.md](CHANGELOG.md) 與 [GitHub Releases](https://github.com/circuitus-lucis/lucis-studio/releases)。
