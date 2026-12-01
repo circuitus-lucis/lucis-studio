@@ -1,0 +1,917 @@
+#!/usr/bin/env python3
+"""口播素材粗剪：逐字稿 → 候選片段 → 剪輯表 → 成片。
+
+  talkcut.py transcribe <專案>          00_raw 每支影片轉逐字稿（含逐字時間）→ 04_edit/transcripts/
+  talkcut.py islands <專案>             依靜音切出說話片段並配上文字 → 04_edit/候選片段.tsv
+  talkcut.py table <專案>               候選片段中 keep=1 的列 → 04_edit/剪輯表.csv（對齊到影格）
+  talkcut.py render <專案> <vNN_描述>   依剪輯表出片 → 05_exports/vNN_描述.mp4
+  talkcut.py align <專案> <成片名>      成片逐字時間對齊 04_edit/字幕稿.txt → 字幕.srt、逐句時間軸.md
+  talkcut.py subtitle <專案> <來源> <輸出>  字幕.srt 燒進來源成片 → 05_exports/<輸出>.mp4
+  talkcut.py animate <專案> <來源> <輸出>   依 04_edit/動畫表.json 疊上透明動畫或圖片資訊卡 → 05_exports/<輸出>.mp4
+  talkcut.py music <專案> <來源> <輸出>     依 edit_config.json 的 music 疊上配樂（支援 ducking）→ 05_exports/<輸出>.mp4
+  talkcut.py grid <專案> <成片名> [秒數]    抽幀畫 100px 座標格線與字幕區導線（擺放 9:16 資訊卡用）
+  talkcut.py words <專案> <起秒> <迄秒>     印出成片該段的逐字時間（依目前剪輯表）
+  talkcut.py verify <專案> <成片名> [--table 剪輯表_vNN.csv]  逐一重新辨識成片接點，報告切到字／殘音與建議剪點
+
+設定讀 04_edit/edit_config.json 的 output、layout、silence_cut、transcribe、subtitle、music。
+"""
+import csv, json, re, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+VIDEO_EXT = {".mov", ".mp4", ".m4v"}
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp"}
+VOICE_EQ = {
+    "off": "",
+    "mild": "highpass=f=85:poles=2",
+    "cafe": "highpass=f=100:poles=2,equalizer=f=135:t=q:w=1.2:g=-5.5,equalizer=f=240:t=q:w=1.2:g=-2.0,equalizer=f=2200:t=q:w=1.0:g=2.5",
+}
+TABLE_HEADER = ["順序", "原始檔", "畫面", "原始檔起點(秒)", "長度(秒)", "時間軸起(秒)", "時間軸迄(秒)", "對應片段檔"]
+CAND_HEADER = ["id", "keep", "file", "start", "end", "dur", "text"]
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, check=True, text=True, capture_output=True, **kw)
+
+
+def project(arg):
+    p = Path(arg)
+    if not p.is_absolute():
+        p = (Path.cwd() / p).resolve() if (Path.cwd() / p).exists() else ROOT / p
+    if not (p / "04_edit").is_dir():
+        sys.exit(f"找不到 {p}/04_edit")
+    return p
+
+
+def config(p):
+    return json.loads((p / "04_edit" / "edit_config.json").read_text(encoding="utf-8"))
+
+
+def raws(p):
+    d = p / "00_raw"
+    files = sorted(f for f in d.iterdir() if f.suffix.lower() in VIDEO_EXT) if d.is_dir() else []
+    if not files:
+        sys.exit(f"{d} 沒有影片")
+    return files
+
+
+def wav16k(src, dst):
+    run(["ffmpeg", "-n", "-v", "error", "-i", str(src), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(dst)])
+
+
+def duration(f):
+    return float(run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(f)]).stdout)
+
+
+def resolve_asset(p, rel):
+    f = Path(rel)
+    if f.is_absolute():
+        return f
+    return p / f if (p / f).exists() else ROOT / f
+
+
+def layout_mode(cfg):
+    mode = cfg.get("layout", {}).get("mode", "letterbox")
+    if mode not in ("letterbox", "cover", "contain"):
+        sys.exit(f"不支援的 layout.mode：{mode}（可用 letterbox / cover / contain）")
+    return mode
+
+
+def voice_eq(cfg):
+    """回傳 (標籤, ffmpeg 濾鏡字串)。支援預設名（off / mild / cafe）或自訂 ffmpeg audio filter。"""
+    v = (cfg.get("audio", {}).get("voice_eq") or cfg.get("output", {}).get("voice_eq") or "off").strip()
+    if v in VOICE_EQ:
+        return ("" if v == "off" else v), VOICE_EQ[v]
+    return "custom", v
+
+
+def frame_vf(cfg):
+    o, lay = cfg["output"], cfg["layout"]
+    w, h, mode = o["width"], o["height"], layout_mode(cfg)
+    if mode == "letterbox":
+        return f"scale={w}:-2,setsar=1"
+    if mode == "cover":
+        return f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1"
+    return f"scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color={lay['background']},setsar=1"
+
+
+# ---------- transcribe ----------
+def cmd_transcribe(p):
+    tc = config(p)["transcribe"]
+    model = ROOT / tc["model"]
+    out = p / "04_edit" / "transcripts"
+    out.mkdir(exist_ok=True)
+    prompt = tc.get("prompt", "以下是繁體中文的口播內容。")
+    with tempfile.TemporaryDirectory(prefix="talkcut-") as tmp:
+        for f in raws(p):
+            dst = out / f"{f.stem}.json"
+            if dst.exists():
+                print(f"略過（已存在）{dst.name}")
+                continue
+            w = Path(tmp) / f"{f.stem}.wav"
+            wav16k(f, w)
+            run(["whisper-cli", "-m", str(model), "-l", tc.get("language", "zh"), "-nfa",
+                 "--dtw", "large.v3.turbo", "--prompt", prompt, "-ojf", "-of", str(out / f.stem), "-f", str(w)])
+            print(f"完成 {dst.name}")
+
+
+def tokens(json_path):
+    """回傳 [(秒, 文字)]，用 DTW 時間；去掉特殊 token。"""
+    d = json.loads(json_path.read_bytes().decode("utf-8", "replace"))
+    out = []
+    for seg in d["transcription"]:
+        for t in seg["tokens"]:
+            if t["text"].startswith("[_") or t.get("t_dtw", -1) < 0:
+                continue
+            out.append((t["t_dtw"] / 100, t["text"]))
+    return out
+
+
+# ---------- islands ----------
+def levels(wav):
+    """50ms 音框能量的第 20、95 百分位（dBFS），約略代表背景噪音與說話大聲處。"""
+    import array, math, wave
+    with wave.open(str(wav)) as w:
+        a = array.array("h", w.readframes(w.getnframes()))
+        n = w.getframerate() // 20
+    db = sorted(10 * math.log10(max(sum(x * x for x in a[i:i + n]) / n, 1) / 32768 ** 2)
+                for i in range(0, len(a) - n, n))
+    return db[int(0.2 * (len(db) - 1))], db[int(0.95 * (len(db) - 1))]
+
+
+def load_decisions(p):
+    f = p / "04_edit" / "取捨.json"
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {"order": None, "remove": []}
+
+
+def timelapses(p):
+    """取捨.json 的 timelapse：{檔名: 成片秒數}。整支無聲縮時檔壓成指定長度，配靜音。"""
+    return load_decisions(p).get("timelapse", {})
+
+
+def subtract(a, b, cuts, min_len=0.25):
+    """[a,b] 扣掉 cuts 裡的範圍，回傳剩下且長度 ≥ min_len 的段。"""
+    parts = [[a, b]]
+    for c0, c1 in cuts:
+        nxt = []
+        for x, y in parts:
+            if c1 <= x or c0 >= y:
+                nxt.append([x, y])
+                continue
+            if c0 > x:
+                nxt.append([x, c0])
+            if c1 < y:
+                nxt.append([c1, y])
+        parts = nxt
+    return [pp for pp in parts if pp[1] - pp[0] >= min_len]
+
+
+def silences(wav, noise_db, min_sil):
+    err = subprocess.run(["ffmpeg", "-v", "info", "-i", str(wav), "-af",
+                          f"silencedetect=noise={noise_db}dB:d={min_sil}", "-f", "null", "-"],
+                         text=True, capture_output=True).stderr
+    st = [float(x) for x in re.findall(r"silence_start: ([\d.]+)", err)]
+    en = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", err)]
+    return st, en
+
+
+def cmd_islands(p):
+    sc = config(p)["silence_cut"]
+    pre, post = sc["pad_before_sec"], sc["pad_after_sec"]
+    dec = load_decisions(p)
+    files = raws(p)
+    # order 的項目可以是檔名，或 [檔名, 起, 迄]：指定範圍整段照用、不切靜音（例如冷開場重複用的片段）
+    names = [n if isinstance(n, str) else n[0] for n in dec["order"] or []]
+    if dec["order"]:
+        by_name = {f.name: f for f in files}
+        missing = [n for n in names if n not in by_name]
+        if missing:
+            sys.exit(f"取捨.json 的 order 有找不到的檔案：{missing}")
+        files = ([by_name[n] if isinstance(n, str) else (by_name[n[0]], n[1], n[2]) for n in dec["order"]]
+                 + [f for f in files if f.name not in names])
+    tl = dec.get("timelapse", {})
+    rows = []
+    with tempfile.TemporaryDirectory(prefix="talkcut-") as tmp:
+        for f in files:
+            if isinstance(f, tuple):
+                f, a, b = f
+                tj = p / "04_edit" / "transcripts" / f"{f.stem}.json"
+                txt = "".join(x for t, x in tokens(tj) if a <= t <= b).strip() if tj.exists() else ""
+                rows.append({"id": f"{f.stem[-4:]}-X{a:g}", "keep": "1", "file": f.name, "start": f"{a:.2f}",
+                             "end": f"{b:.2f}", "dur": f"{b - a:.2f}", "text": txt})
+                continue
+            use = dec["order"] is None or f.name in names
+            if f.name in tl:
+                if use:
+                    rows.append({"id": f"{f.stem[-4:]}-TL", "keep": "1", "file": f.name, "start": "0.00",
+                                 "end": f"{duration(f):.2f}", "dur": f"{duration(f):.2f}", "text": "（縮時）"})
+                continue
+            tj = p / "04_edit" / "transcripts" / f"{f.stem}.json"
+            if not tj.exists():
+                if not use:
+                    continue
+                sys.exit(f"缺逐字稿 {tj.name}，先跑 transcribe")
+            if sc.get("enabled", True):
+                w = Path(tmp) / f"{f.stem}.wav"
+                wav16k(f, w)
+                dur = duration(w)
+                # 門檻跟著每支檔案的音量走：放在背景噪音與說話大聲處之間的某個比例
+                lo, hi = levels(w)
+                thr = lo + (hi - lo) * sc["threshold_position"]
+                st, en = silences(w, f"{thr:.1f}", sc["min_silence_sec"])
+                if len(en) < len(st):
+                    en.append(dur)
+                # 說話區 = 靜音的補集，前後加墊並合併重疊
+                spans, cur = [], 0.0
+                for s, e in zip(st, en):
+                    if s > cur:
+                        spans.append([max(0, cur - pre), min(dur, s + post)])
+                    cur = e
+                if cur < dur:
+                    spans.append([max(0, cur - pre), dur])
+            else:
+                dur = duration(f)
+                spans = [[0.0, dur]]
+            # 取捨.json 的 keep：整段保留、不切靜音（例如笑場）
+            forced = [(r[1], r[2]) for r in dec.get("keep", []) if r[0] == f.name]
+            spans = sorted(spans + [list(k) for k in forced])
+            merged = []
+            for a, b in spans:
+                if merged and a <= merged[-1][1]:
+                    merged[-1][1] = max(merged[-1][1], b)
+                else:
+                    merged.append([a, b])
+            # 套用取捨：扣掉要剪的範圍（可能把一段切成兩段）
+            cuts = [(r[1], r[2]) for r in dec["remove"] if r[0] == f.name]
+            pieces = [pp for a, b in merged for pp in subtract(a, b, cuts)]
+            texts = [""] * len(pieces)
+            for t, txt in tokens(tj):
+                if not pieces:
+                    break
+                i = min(range(len(pieces)), key=lambda k: 0 if pieces[k][0] <= t <= pieces[k][1]
+                        else min(abs(t - pieces[k][0]), abs(t - pieces[k][1])))
+                if pieces[i][0] - 0.3 <= t <= pieces[i][1] + 0.3:
+                    texts[i] += txt
+            for n, ((a, b), txt) in enumerate(zip(pieces, texts), 1):
+                txt = txt.strip()
+                hold = any(a < k1 and b > k0 for k0, k1 in forced)
+                rows.append({"id": f"{f.stem[-4:]}-{n:02d}", "keep": "1" if (txt or hold) and use else "0", "file": f.name,
+                             "start": f"{a:.2f}", "end": f"{b:.2f}", "dur": f"{b - a:.2f}", "text": txt})
+    out = p / "04_edit" / "候選片段.tsv"
+    if out.exists():
+        sys.exit(f"{out} 已存在（裡面可能有取捨紀錄），要重建請先改名或刪除")
+    with out.open("w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, CAND_HEADER, delimiter="\t")
+        w.writeheader()
+        w.writerows(rows)
+    kept = [r for r in rows if r["keep"] == "1"]
+    print(f"{out}：{len(rows)} 段，有文字 {len(kept)} 段，合計 {sum(float(r['dur']) for r in kept):.1f}s")
+
+
+# ---------- table ----------
+def cmd_table(p):
+    cfg = config(p)
+    o, mode = cfg["output"], layout_mode(cfg)
+    eq_tag, _ = voice_eq(cfg)
+    msuf = ("" if mode == "letterbox" else f"_{mode}") + (f"_EQ{eq_tag}" if eq_tag else "")
+    fps, lufs, speed = o["fps"], o["loudness_lufs"], o.get("speed", 1)
+    # 原始檔時間對齊到 speed/fps 的格點，變速後每段剛好是整數影格
+    grid = speed / fps
+    snap = lambda x: round(float(x) / grid) * grid
+    with (p / "04_edit" / "候選片段.tsv").open(encoding="utf-8") as fh:
+        rows = [r for r in csv.DictReader(fh, delimiter="\t") if r["keep"].strip() == "1"]
+    tl = timelapses(p)
+    out, t = [], 0.0
+    for i, r in enumerate(rows, 1):
+        if r["file"] in tl:
+            a, b = float(r["start"]), float(r["end"])
+            d = round(tl[r["file"]] * fps) / fps  # 縮時：成片長度由 取捨.json 指定
+            seg = f"01_clips/{Path(r['file']).stem}_TL{d:.3f}{msuf}.mkv"
+            out.append([i, r["file"], r["text"], f"{a:.4f}", f"{b - a:.4f}", f"{t:.4f}", f"{t + d:.4f}", seg])
+            t += d
+            continue
+        a, b = snap(r["start"]), snap(r["end"])
+        if b <= a:
+            sys.exit(f"{r['id']} 長度為 0")
+        seg = f"01_clips/{Path(r['file']).stem}_{a:.3f}_{b:.3f}_L{-lufs:g}_S{speed:g}{msuf}.mkv"
+        d = (b - a) / speed  # 成片上的長度
+        out.append([i, r["file"], r["text"], f"{a:.4f}", f"{b - a:.4f}", f"{t:.4f}", f"{t + d:.4f}", seg])
+        t += d
+    dst = p / "04_edit" / "剪輯表.csv"
+    with dst.open("w", encoding="utf-8-sig", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(TABLE_HEADER)
+        w.writerows(out)
+    print(f"{dst}：{len(out)} 段，總長 {t:.1f}s（{int(t // 60)}:{t % 60:04.1f}）")
+
+
+# ---------- render ----------
+def loudness(src, eq_af=""):
+    """整支原始檔（套用前置人聲 EQ 後）的整合響度（LUFS）。"""
+    af = f"{eq_af},ebur128" if eq_af else "ebur128"
+    err = subprocess.run(["ffmpeg", "-v", "info", "-i", str(src), "-vn", "-af", af, "-f", "null", "-"],
+                         text=True, capture_output=True).stderr
+    return float(re.findall(r"I:\s+(-?[\d.]+) LUFS", err)[-1])
+
+
+def cut_segment(p, row, cfg, gains, tl):
+    o = cfg["output"]
+    dst = p / row["對應片段檔"]
+    if dst.exists():
+        return
+    src = p / "00_raw" / row["原始檔"]
+    a, d = float(row["原始檔起點(秒)"]), float(row["長度(秒)"])
+    speed = o.get("speed", 1)
+    od = float(row["時間軸迄(秒)"]) - float(row["時間軸起(秒)"])  # 變速後長度
+    tmp = dst.with_suffix(".part.mkv")
+    tmp.unlink(missing_ok=True)
+    vf_frame = frame_vf(cfg)
+    if row["原始檔"] in tl:  # 縮時：整支壓到 od 秒，原始檔沒有聲音，配靜音
+        run(["ffmpeg", "-n", "-v", "error", "-i", str(src), "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+             "-map", "0:v", "-map", "1:a", "-t", f"{od:.4f}",
+             "-vf", f"setpts=PTS/{d / od:.4f},fps={o['fps']},{vf_frame}",
+             "-c:v", "libx264", "-crf", "16", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+             "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", str(tmp)])
+        tmp.rename(dst)
+        return
+    fade = 0.01
+    peak = 10 ** (o["true_peak_db"] / 20)
+    _, eq_af = voice_eq(cfg)
+    eq_prefix = f"{eq_af}," if eq_af else ""
+    run(["ffmpeg", "-n", "-v", "error", "-ss", f"{a:.4f}", "-t", f"{d:.4f}", "-i", str(src), "-t", f"{od:.4f}",
+         "-vf", f"setpts=PTS/{speed:g},fps={o['fps']},{vf_frame}",
+         "-af", f"aresample=48000,{eq_prefix}volume={gains[row['原始檔']]:.2f}dB,alimiter=limit={peak:.3f}:level=disabled,"
+                f"atempo={speed:g},apad,afade=t=in:d={fade},afade=t=out:st={od - fade:.4f}:d={fade}",
+         "-c:v", "libx264", "-crf", "16", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+         "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", str(tmp)])
+    tmp.rename(dst)
+
+
+def contact_sheet(video, total, outdir, n=24):
+    frames = []
+    for i in range(n):
+        t = total * (i + 0.5) / n
+        f = outdir / f"c{i:02d}.png"
+        run(["ffmpeg", "-n", "-v", "error", "-ss", f"{t:.2f}", "-i", str(video), "-frames:v", "1",
+             "-vf", "scale=216:-2", str(f)])
+        frames.append(str(f))
+    sheet = outdir / "contact.png"
+    run(["magick", "montage", *frames, "-tile", "8x", "-geometry", "+4+4", "-background", "#808080", str(sheet)])
+    return sheet
+
+
+def cmd_render(p, name, dry=False):
+    cfg = config(p)
+    o, lay = cfg["output"], cfg["layout"]
+    with (p / "04_edit" / "剪輯表.csv").open(encoding="utf-8-sig") as fh:
+        rows = list(csv.DictReader(fh))
+    total = float(rows[-1]["時間軸迄(秒)"])
+    out = p / "05_exports" / f"{name}.mp4"
+    print(f"{len(rows)} 段，總長 {total:.1f}s → {out}")
+    if dry:
+        return
+    if out.exists():
+        sys.exit(f"{out} 已存在，換新版本號")
+    (p / "01_clips").mkdir(exist_ok=True)
+    # 每支原始檔各自（先套用前置 EQ 再）調到同一響度，兩次錄影的音量才會一致
+    tl = timelapses(p)
+    eq_tag, eq_af = voice_eq(cfg)
+    names = sorted({r["原始檔"] for r in rows} - set(tl))
+    with ThreadPoolExecutor(4) as ex:
+        gains = dict(zip(names, ex.map(lambda n: o["loudness_lufs"] - loudness(p / "00_raw" / n, eq_af), names)))
+    eq_note = f"（前置 EQ：{eq_tag}）" if eq_tag else ""
+    print(f"響度補償 dB{eq_note}：" + "、".join(f"{Path(n).stem[-4:]} {g:+.1f}" for n, g in gains.items()))
+    with ThreadPoolExecutor(4) as ex:
+        list(ex.map(lambda r: cut_segment(p, r, cfg, gains, tl), rows))
+    with tempfile.TemporaryDirectory(prefix="talkcut-") as tmp:
+        lst = Path(tmp) / "list.txt"
+        lst.write_text("".join(f"file '{(p / r['對應片段檔']).as_posix()}'\n" for r in rows), encoding="utf-8")
+        part = out.with_name(out.stem + ".part.mp4")
+        part.unlink(missing_ok=True)
+        vf = ["-vf", f"pad={o['width']}:{o['height']}:0:{lay['video_y']}:color={lay['background']}"] if layout_mode(cfg) == "letterbox" else []
+        run(["ffmpeg", "-n", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst), *vf,
+             "-c:v", o["vcodec"], "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p", "-r", str(o["fps"]),
+             "-c:a", o["acodec"], "-b:a", "192k", "-movflags", "+faststart", str(part)])
+        part.rename(out)
+        real = duration(out)
+        print(f"完成 {out}（{real:.2f}s，剪輯表 {total:.2f}s）")
+        sheet_dir = Path(tempfile.mkdtemp(prefix="talkcut-sheet-"))
+        print(f"縮圖總覽 {contact_sheet(out, real, sheet_dir)}")
+
+
+# ---------- words ----------
+def timeline_tokens(p, rows=None):
+    """原始檔逐字時間依剪輯表換算成成片時間 → [(成片秒數, 文字)]。"""
+    speed = config(p)["output"].get("speed", 1)
+    if rows is None:
+        with (p / "04_edit" / "剪輯表.csv").open(encoding="utf-8-sig") as fh:
+            rows = list(csv.DictReader(fh))
+    cache, out = {}, []
+    for r in rows:
+        f = r["原始檔"]
+        if f not in cache:
+            tj = p / "04_edit" / "transcripts" / f"{Path(f).stem}.json"
+            cache[f] = tokens(tj) if tj.exists() else []  # 縮時檔沒有逐字稿
+        a, d, t0 = float(r["原始檔起點(秒)"]), float(r["長度(秒)"]), float(r["時間軸起(秒)"])
+        out += [(t0 + (t - a) / speed, x) for t, x in cache[f] if a <= t < a + d]
+    return out
+
+
+def cmd_words(p, lo, hi):
+    """印出成片 lo–hi 秒的逐字時間（對動畫、找剪點用）。逐字時間約比實際發音晚 0.15–0.25 秒。"""
+    print(" ".join(f"{x}@{t:.2f}" for t, x in timeline_tokens(p) if lo <= t < hi))
+
+
+# ---------- align ----------
+def norm(s):
+    """只留中英數字，用來把字幕稿和逐字稿對齊。"""
+    return [c for c in s.lower() if c.isalnum()]
+
+
+def fmt_srt(t):
+    ms = int(round(t * 1000))
+    return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+
+
+def fmt_mmss(t):
+    return f"{int(t // 60)}:{t % 60:05.2f}"
+
+
+def char_times(toks):
+    """逐字稿展開成「字 → 時間」，多字 token 在它和下一個 token 之間平均分配 → (字表, 時間表)。"""
+    wc, wt = [], []
+    for i, (t, txt) in enumerate(toks):
+        cs = norm(txt)
+        nxt = toks[i + 1][0] if i + 1 < len(toks) else t + 0.3
+        for k, c in enumerate(cs):
+            wc.append(c)
+            wt.append(t + (nxt - t) * k / max(len(cs), 1))
+    for i in range(1, len(wt)):  # DTW 在換段處偶爾倒退，強制時間只往後走
+        wt[i] = max(wt[i], wt[i - 1])
+    return wc, wt
+
+
+def script_times(cc, wc, wt):
+    """字幕稿的字 cc 對上逐字稿 (wc, wt) → (每個字的時間, 直接對上的字數)。"""
+    import difflib
+    # 依差異區塊對應：相同的字直接取時間；改字（例如 哈囉/Hello）按比例對到逐字稿同一段；
+    # 逐字稿沒有的字，取前後兩個逐字稿字的中間
+    pos = [0.0] * len(cc)
+    matched = 0
+    wt_at = lambda j: wt[min(max(j, 0), len(wt) - 1)]
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, cc, wc, autojunk=False).get_opcodes():
+        for k in range(i1, i2):
+            if tag == "equal":
+                pos[k] = wt[j1 + k - i1]
+                matched += 1
+            elif tag == "replace":
+                pos[k] = wt_at(j1 + int((k - i1) * (j2 - j1) / (i2 - i1)))
+            elif tag == "delete":
+                pos[k] = (wt_at(j1 - 1) + wt_at(j1)) / 2 if j1 > 0 else wt_at(0)
+    return pos, matched
+
+
+def cmd_align(p, name):
+    """用成片的逐字時間對齊 04_edit/字幕稿.txt → 字幕.srt、逐句時間軸.md。"""
+    video = p / "05_exports" / f"{name}.mp4"
+    paras = [[ln.strip() for ln in blk.splitlines() if ln.strip()]
+             for blk in (p / "04_edit" / "字幕稿.txt").read_text(encoding="utf-8").split("\n\n")]
+    paras = [b for b in paras if b]
+    # 時間來源：原始檔逐字時間（每支單獨辨識，較準）依剪輯表換算成成片時間
+    with (p / "04_edit" / "剪輯表.csv").open(encoding="utf-8-sig") as fh:
+        rows = list(csv.DictReader(fh))
+    if abs(float(rows[-1]["時間軸迄(秒)"]) - duration(video)) > 0.1:
+        sys.exit(f"剪輯表總長和 {video.name} 不符，剪輯表可能已經改過")
+    wc, wt = char_times(timeline_tokens(p))
+    cues = [(pi, line) for pi, b in enumerate(paras) for line in b]
+    cc, owner = [], []
+    for ci, (_, line) in enumerate(cues):
+        for c in norm(line):
+            cc.append(c)
+            owner.append(ci)
+    pos, matched = script_times(cc, wc, wt)
+    total = duration(video)
+    starts, lasts = [None] * len(cues), [None] * len(cues)
+    for i, ci in enumerate(owner):
+        starts[ci] = pos[i] if starts[ci] is None else starts[ci]
+        lasts[ci] = pos[i]
+    for ci in range(len(cues)):  # 沒有字的字幕（例如「（笑）」）夾在前後兩則之間
+        if starts[ci] is None:
+            prev = lasts[ci - 1] + 0.3 if ci else 0
+            nxt = next((starts[k] for k in range(ci + 1, len(cues)) if starts[k] is not None), total)
+            starts[ci], lasts[ci] = prev, nxt - 0.3
+    st = [max(0.0, s - 0.08) for s in starts]
+    srt, spans = [], []
+    for ci, (pi, line) in enumerate(cues):
+        s = st[ci]
+        nxt = st[ci + 1] if ci + 1 < len(cues) else total
+        e = min(nxt, lasts[ci] + 0.45)
+        if e - s < 0.6:  # 太短看不到：至少 0.6 秒，必要時把下一則往後推
+            e = min(s + 0.6, total)
+            if ci + 1 < len(cues) and st[ci + 1] < e:
+                st[ci + 1] = e
+        spans.append((pi, s, e))
+        srt.append(f"{ci + 1}\n{fmt_srt(s)} --> {fmt_srt(e)}\n{line.replace('|', chr(10))}\n")
+    (p / "04_edit" / "字幕.srt").write_text("\n".join(srt), encoding="utf-8")
+    md = [f"# 逐句時間軸（{name}）\n", "時間為成片時間。一段＝一句完整的話；字幕切法見 字幕稿.txt。\n",
+          "| # | 起 | 迄 | 內容 |", "|---|---|---|---|"]
+    for pi, b in enumerate(paras):
+        ss = [s for q, s, _ in spans if q == pi]
+        ee = [e for q, _, e in spans if q == pi]
+        parts = [re.sub(r"(?<=[？！])\|", "", ln).replace("|", "，") for ln in b]
+        text = "".join(x if x.endswith(("？", "！", "。", "）")) or i == len(parts) - 1 or parts[i + 1].startswith("（")
+                       else x + "，" for i, x in enumerate(parts))
+        md.append(f"| {pi + 1} | {fmt_mmss(min(ss))} | {fmt_mmss(max(ee))} | {text} |")
+    (p / "04_edit" / "逐句時間軸.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+    print(f"字幕 {len(cues)} 則、{len(paras)} 句；字幕稿 {len(cc)} 字中 {matched} 字直接對上逐字稿")
+
+
+# ---------- verify ----------
+def energy(src, t0, t1):
+    """原始檔 t0–t1 秒的 10ms 音框能量 → [(秒, dBFS)]。"""
+    import array, math
+    t0 = max(0.0, t0)
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t0:.3f}", "-t", f"{t1 - t0:.3f}", "-i", str(src),
+                          "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"], check=True, capture_output=True).stdout
+    a = array.array("h", raw)
+    n = 160
+    return [(t0 + i / 16000, 10 * math.log10(max(sum(x * x for x in a[i:i + n]) / n, 1) / 32768 ** 2))
+            for i in range(0, len(a) - n + 1, n)]
+
+
+def quiet_point(curve, x, lo, hi):
+    """從剪點 x 往 lo（或 hi）方向找第一段安靜區，回傳 (建議剪點, 該點 dB, 安靜區起, 迄)。
+    安靜＝比搜尋範圍內最低點高不到 6 dB。"""
+    rng = [(t, d) for t, d in curve if lo <= t <= hi]
+    floor = min(d for _, d in rng)
+    seq = sorted(rng, reverse=lo < x)  # 由剪點往外掃
+    run_ = []
+    for t, d in seq:
+        if d <= floor + 6:
+            run_.append((t, d))
+        elif run_:
+            break
+    t, d = min(run_, key=lambda z: z[1])
+    ts = [z[0] for z in run_]
+    return t, d, min(ts), max(ts) + 0.01
+
+
+def hear(p, video, spans):
+    """成片的多個 (起, 迄) 片段各自單獨辨識（一次載入模型）→ 每段 [(成片秒數, 文字)]。"""
+    tc = config(p)["transcribe"]
+    with tempfile.TemporaryDirectory(prefix="talkcut-verify-") as tmp:
+        wavs = []
+        for k, (a, b) in enumerate(spans):
+            w = Path(tmp) / f"s{k:03d}.wav"
+            run(["ffmpeg", "-n", "-v", "error", "-ss", f"{a:.3f}", "-t", f"{b - a:.3f}", "-i", str(video),
+                 "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(w)])
+            wavs.append(w)
+        cmd = ["whisper-cli", "-m", str(ROOT / tc["model"]), "-l", tc.get("language", "zh"), "-nfa", "--dtw",
+               "large.v3.turbo", "--prompt", tc.get("prompt", "以下是繁體中文的口播內容。"), "-ojf", "-np"]
+        for w in wavs:
+            cmd += ["-f", str(w)]
+        run(cmd)
+        return [[(a + t, x) for t, x in tokens(Path(f"{w}.json"))] for (a, _), w in zip(spans, wavs)]
+
+
+def joint_issues(ec, et, heard, T, near=0.6, lag=0.2):
+    """參考文字 (ec, et) 對照接點 T 附近重新辨識的結果 → [(側, 差異, 參考的字, 聽到的字)]。
+    只留像是剪點造成的差異：靠近接點、不在辨識片段邊緣、三字以內、不是等長的聽錯字、不是英文。"""
+    import difflib
+    rc, rt = char_times(heard)
+    out = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, ec, rc, autojunk=False).get_opcodes():
+        if tag == "equal" or j1 == 0 or j2 == len(rc):
+            continue
+        a, b = "".join(ec[i1:i2]), "".join(rc[j1:j2])
+        if not any(abs(t - T) <= near for t in et[i1:i2] + rt[j1:j2]):
+            continue
+        if max(len(a), len(b)) > 3 or (tag == "replace" and len(a) == len(b)) or (a + b).isascii():
+            continue
+        # 參考的字依剪輯表歸屬前後段；聽到的字要扣掉 DTW 延遲再比
+        side = "後段開頭" if (et[i1] if i2 > i1 else rt[j1] - lag) >= T else "前段結尾"
+        out.append((side, {"delete": "少字", "insert": "多字", "replace": "異字"}[tag], a, b))
+    return out
+
+
+def cmd_verify(p, name, table=None):
+    """成片每個接點附近單獨重新辨識，找切到字或殘音的接點，附原始檔能量低點與建議剪點。只輸出報告。
+
+    每個接點用三個錯開的片段（前後 2/2、1.5/2.5、2.5/1.5 秒）各辨識一次，分別對照 字幕稿.txt 與
+    原始檔逐字稿（依剪輯表換算；還沒有字幕稿時只對照逐字稿）。同一種差異要在兩個以上片段、而且兩份參考都出現才標出：
+    單次辨識的聽錯會被濾掉，字幕稿刪掉、但其實有講的贅詞也不會誤報。"""
+    wins = [(2.0, 2.0), (1.5, 2.5), (2.5, 1.5)]
+    video = p / "05_exports" / f"{name}.mp4"
+    tpath = p / "04_edit" / (table or "剪輯表.csv")
+    with tpath.open(encoding="utf-8-sig") as fh:
+        rows = list(csv.DictReader(fh))
+    total = duration(video)
+    if abs(float(rows[-1]["時間軸迄(秒)"]) - total) > 0.1:
+        sys.exit(f"{tpath.name} 總長和 {video.name} 不符；舊版成片請用 --table 指定當時的剪輯表")
+    # 兩份參考在成片上的（DTW）時間：原始檔逐字稿、對上逐字稿的字幕稿
+    wc, wt = char_times(timeline_tokens(p, rows))
+    script = p / "04_edit" / "字幕稿.txt"
+    if script.exists():
+        cc = norm(script.read_text(encoding="utf-8"))
+        pos, _ = script_times(cc, wc, wt)
+    else:
+        print("沒有 04_edit/字幕稿.txt，只對照原始檔逐字稿（Whisper 略過的口誤會看不出來）")
+        cc, pos = wc, wt
+    joints = [(i, float(rows[i]["時間軸起(秒)"])) for i in range(1, len(rows))]
+    print(f"{len(joints)} 個接點 × {len(wins)} 個片段重新辨識中…", flush=True)
+    spans = [(max(0, T - lo), min(total, T + hi)) for _, T in joints for lo, hi in wins]
+    heard = hear(p, video, spans)
+    around = lambda cs, ts, T: ([c for c, t in zip(cs, ts) if T - 3 <= t <= T + 3], [t for t in ts if T - 3 <= t <= T + 3])
+    flagged = []
+    for n, (i, T) in enumerate(joints):
+        ec, et = around(cc, pos, T)
+        sc, st = around(wc, wt, T)
+        votes, shown = {}, {}
+        for h in heard[n * len(wins):(n + 1) * len(wins)]:
+            src = {(s, k) for s, k, _, _ in joint_issues(sc, st, h, T)}
+            for s, k, a, b in joint_issues(ec, et, h, T):
+                v = votes.setdefault((s, k), [0, 0])
+                v[0] += 1
+                v[1] += (s, k) in src
+                shown.setdefault((s, k), (a, b, "".join(char_times(h)[0])))
+        hit = [(key, shown[key]) for key, (v0, v1) in votes.items() if v0 >= 2 and v1 >= 2]
+        if hit:
+            flagged.append((i, T, hit, "".join(ec)))
+    print(f"{len(joints)} 個接點，疑似有問題 {len(flagged)} 個（成片 {video.name}，剪輯表 {tpath.name}）\n")
+    for i, T, hit, e in flagged:
+        L, R = rows[i - 1], rows[i]
+        out = float(L["原始檔起點(秒)"]) + float(L["長度(秒)"])
+        inn = float(R["原始檔起點(秒)"])
+        print(f"■ 接點 {i}/{i + 1}  成片 {fmt_mmss(T)}  {L['原始檔']} 出點 {out:.3f} → {R['原始檔']} 入點 {inn:.3f}")
+        print(f"  參考：{e}")
+        for (side, kind), (a, b, r) in hit:
+            print(f"  {side} {kind}：參考「{a}」／聽到「{b}」　（辨識：{r}）")
+        # 依問題位置決定要動哪一個剪點、往哪個方向找能量低點
+        fixes = set()
+        for (side, kind), _ in hit:
+            if side == "後段開頭":
+                fixes.add(("入點", R["原始檔"], inn, "延後" if kind == "多字" else "提前"))
+            else:
+                fixes.add(("出點", L["原始檔"], out, "提前" if kind == "多字" else "延後"))
+        for which, f, x, way in sorted(fixes):
+            if f in timelapses(p):  # 縮時檔沒有聲音，不用找能量低點
+                continue
+            lo, hi = (x - 0.5, x) if way == "提前" else (x, x + 0.5)
+            curve = energy(p / "00_raw" / f, x - 0.6, x + 0.6)
+            t, d, q0, q1 = quiet_point(curve, x, lo, hi)
+            print(f"  {which} {f} {x:.3f} 建議{way}到 {t:.2f}（{d:.0f} dB，安靜區 {q0:.2f}–{q1:.2f}）")
+            pts = [(tt, dd) for k, (tt, dd) in enumerate(curve) if k % 2 == 0 and lo - 0.1 <= tt <= hi + 0.1]
+            print("    能量 " + " ".join(f"{tt:.2f}:{dd:.0f}" for tt, dd in pts))
+        print()
+    print("只是報告：要修剪點請改 取捨.json 再重跑 islands / table / render，並對新成片再跑一次 verify。")
+
+
+# ---------- subtitle ----------
+def cmd_subtitle(p, src_name, out_name):
+    """把 04_edit/字幕.srt 燒進 05_exports/<src>.mp4 → 05_exports/<out>.mp4。"""
+    cfg = config(p)
+    o, st = cfg["output"], cfg["subtitle"]
+    src, out = p / "05_exports" / f"{src_name}.mp4", p / "05_exports" / f"{out_name}.mp4"
+    if out.exists():
+        sys.exit(f"{out} 已存在，換新版本號")
+    blocks = (p / "04_edit" / "字幕.srt").read_text(encoding="utf-8").strip().split("\n\n")
+    cues = []
+    for b in blocks:
+        ln = b.splitlines()
+        a, e = [sum(float(x) * m for x, m in zip(t.replace(",", ".").split(":"), (3600, 60, 1))) for t in ln[1].split(" --> ")]
+        cues.append((a, e, ln[2:]))
+    W = st["box_right"] - st["box_left"]
+    lh = round(st["size_px"] * st["line_height"])
+    shadow = st.get("shadow", False)
+    H = lh * 2 + st["stroke_px"] * 4 + (16 if shadow else 0)
+    fps, total = o["fps"], duration(src)
+    snap = lambda t: round(t * fps) / fps
+    with tempfile.TemporaryDirectory(prefix="talkcut-sub-") as tmp:
+        tmp = Path(tmp)
+        blank = tmp / "blank.png"
+        run(["magick", "-size", f"{W}x{H}", "xc:none", f"PNG32:{blank}"])  # 固定 RGBA，格式不一致會讓字幕軌壞掉
+        too_wide = []
+        def render(i_cue):
+            i, (_, _, lines) = i_cue
+            f = tmp / f"c{i:04d}.png"
+            draw = ["-size", f"{W}x{H}", "xc:none", "-font", st["font"], "-pointsize", str(st["size_px"]),
+                    "-gravity", "north"]
+            y0 = st["stroke_px"] * 2 + (lh if len(lines) == 1 else 0)  # 單行時貼齊下面那一行的位置
+            for k, line in enumerate(lines):
+                y = y0 + k * lh
+                draw += ["-stroke", st["stroke_color"], "-strokewidth", str(st["stroke_px"] * 2), "-fill", st["stroke_color"],
+                         "-annotate", f"+0+{y}", line, "-stroke", "none", "-fill", st["color"], "-annotate", f"+0+{y}", line]
+                wpx = int(run(["magick", "-font", st["font"], "-pointsize", str(st["size_px"]), f"label:{line}",
+                               "-format", "%w", "info:"]).stdout)
+                if wpx + st["stroke_px"] * 2 > W:
+                    too_wide.append(f"{line}（{wpx}px）")
+            if shadow:
+                # 基底空白畫布定死 W×H，文字圖層複製出柔和黑影再平鋪回 W×H
+                cmd = ["magick", "-size", f"{W}x{H}", "xc:none", "(", *draw, ")",
+                       "(", "+clone", "-background", "black", "-shadow", "65x4+0+4", ")",
+                       "+swap", "-background", "none", "-layers", "flatten", f"PNG32:{f}"]
+            else:
+                cmd = ["magick", *draw, f"PNG32:{f}"]
+            run(cmd)
+            return f
+        with ThreadPoolExecutor(6) as ex:
+            pngs = list(ex.map(render, enumerate(cues)))
+        if too_wide:
+            sys.exit("超出安全區寬度，未出片，請改 字幕稿.txt 斷行後重跑 align：" + "、".join(too_wide))
+        lst, t = [], 0.0
+        for (a, e, _), f in zip(cues, pngs):
+            a, e = snap(a), snap(e)
+            if a > t:
+                lst.append((blank, a - t))
+            lst.append((f, e - a))
+            t = e
+        lst.append((blank, max(snap(total) - t, 1 / fps)))
+        txt = "".join(f"file '{f.as_posix()}'\nduration {d:.4f}\n" for f, d in lst) + f"file '{blank.as_posix()}'\n"
+        (tmp / "list.txt").write_text(txt, encoding="utf-8")
+        part = out.with_name(out.stem + ".part.mp4")
+        part.unlink(missing_ok=True)
+        run(["ffmpeg", "-n", "-v", "error", "-i", str(src), "-f", "concat", "-safe", "0", "-i", str(tmp / "list.txt"),
+             "-filter_complex", f"[1:v]fps={fps},format=rgba[s];[0:v][s]overlay={st['box_left']}:{st['top_y']}:eof_action=pass[v]",
+             "-map", "[v]", "-map", "0:a", "-c:v", o["vcodec"], "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p",
+             "-r", str(fps), "-c:a", "copy", "-movflags", "+faststart", str(part)])
+        part.rename(out)
+    print(f"完成 {out}（{duration(out):.2f}s，{len(cues)} 則字幕）")
+
+
+# ---------- animate ----------
+def pos_expr(val, axis):
+    if val is None:
+        return "0"
+    if isinstance(val, (int, float)):
+        return f"{val:g}"
+    if val == "center":
+        return "(W-w)/2" if axis == "x" else "(H-h)/2"
+    return str(val)
+
+
+def cmd_animate(p, src_name, out_name):
+    """依 04_edit/動畫表.json 疊上透明動畫（如 HyperFrames ProRes 4444 MOV）或圖片資訊卡（PNG/JPG/WebP）。"""
+    o = config(p)["output"]
+    src, out = p / "05_exports" / f"{src_name}.mp4", p / "05_exports" / f"{out_name}.mp4"
+    if out.exists():
+        sys.exit(f"{out} 已存在，換新版本號")
+    items = json.loads((p / "04_edit" / "動畫表.json").read_text(encoding="utf-8")).get("items", [])
+    if not items:
+        sys.exit("04_edit/動畫表.json 沒有項目")
+    inputs, chain, last = ["-i", str(src)], [], "0:v"
+    for i, it in enumerate(items, 1):
+        f = resolve_asset(p, it["file"])
+        if not f.exists():
+            sys.exit(f"找不到素材檔 {it['file']}")
+        is_img = f.suffix.lower() in IMAGE_EXT
+        s = float(it["start"])
+        if is_img:
+            if "duration" not in it:
+                sys.exit(f"圖片資訊卡缺少 duration：{it['file']}")
+            d = float(it["duration"])
+            inputs += ["-loop", "1", "-framerate", str(o["fps"]), "-t", f"{d:.3f}", "-i", str(f)]
+            ops = ["format=rgba"]
+            fade = float(it.get("fade", 0.25))
+            x = pos_expr(it.get("x", "center"), "x")
+            y = pos_expr(it.get("y", "center"), "y")
+        else:
+            d = float(it.get("duration", duration(f)))
+            inputs += ["-i", str(f)]
+            ops = []
+            fade = float(it.get("fade", 0))
+            if fade > 0:
+                ops.append("format=rgba")
+            x = pos_expr(it.get("x", 0), "x")
+            y = pos_expr(it.get("y", 0), "y")
+        if it.get("width"):
+            ops.append(f"scale={int(it['width'])}:-1:flags=lanczos")
+        if fade > 0:
+            fd = min(fade, d / 2)
+            ops += [f"fade=t=in:st=0:d={fd:.3f}:alpha=1", f"fade=t=out:st={max(0.0, d - fd):.3f}:d={fd:.3f}:alpha=1"]
+        ops.append(f"setpts=PTS+{s:.3f}/TB")
+        chain.append(f"[{i}:v]{','.join(ops)}[a{i}]")
+        chain.append(f"[{last}][a{i}]overlay={x}:{y}:eof_action=pass:enable='between(t,{s:.3f},{s + d:.3f})'[v{i}]")
+        last = f"v{i}"
+        kind = "圖卡" if is_img else "動畫"
+        print(f"  [{kind}] {s:7.2f}s–{s + d:7.2f}s  ({x},{y})  {it['file']}")
+    part = out.with_name(out.stem + ".part.mp4")
+    part.unlink(missing_ok=True)
+    run(["ffmpeg", "-n", "-v", "error", *inputs, "-filter_complex", ";".join(chain), "-map", f"[{last}]", "-map", "0:a",
+         "-c:v", o["vcodec"], "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p", "-r", str(o["fps"]),
+         "-c:a", "copy", "-movflags", "+faststart", str(part)])
+    part.rename(out)
+    print(f"完成 {out}（{duration(out):.2f}s，{len(items)} 個疊加項目）")
+
+
+# ---------- music ----------
+def cmd_music(p, src_name, out_name):
+    """依 edit_config.json 的 music 疊上配樂（支援自動循環、說話時側鏈壓低音量 ducking、片尾淡出）。"""
+    cfg = config(p)
+    o, mc = cfg["output"], cfg.get("music", {})
+    mfile = mc.get("file", "").strip()
+    if not mfile:
+        sys.exit("edit_config.json 的 music.file 未設定")
+    bgm = resolve_asset(p, mfile)
+    if not bgm.exists():
+        sys.exit(f"找不到配樂檔 {mfile}")
+    src, out = p / "05_exports" / f"{src_name}.mp4", p / "05_exports" / f"{out_name}.mp4"
+    if out.exists():
+        sys.exit(f"{out} 已存在，換新版本號")
+    total = duration(src)
+    vol = float(mc.get("volume_db", -20))
+    fade = min(float(mc.get("fade_out_sec", 1.5)), total)
+    duck = bool(mc.get("duck_under_voice", True))
+    peak = 10 ** (o["true_peak_db"] / 20)
+    chain = [f"[1:a]aresample=48000,aformat=channel_layouts=stereo,atrim=0:{total:.4f},asetpts=PTS-STARTPTS,volume={vol:.1f}dB[bgm0]"]
+    if duck:
+        chain += [
+            "[0:a]aresample=48000,aformat=channel_layouts=stereo,asplit=2[voice][sc]",
+            "[bgm0][sc]sidechaincompress=threshold=0.03:ratio=4:attack=30:release=400[bgm1]",
+        ]
+    else:
+        chain += [
+            "[0:a]aresample=48000,aformat=channel_layouts=stereo[voice]",
+            "[bgm0]anull[bgm1]",
+        ]
+    if fade > 0:
+        chain.append(f"[bgm1]afade=t=out:st={max(0.0, total - fade):.4f}:d={fade:.4f}[bgm]")
+    else:
+        chain.append("[bgm1]anull[bgm]")
+    chain.append(f"[voice][bgm]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit={peak:.3f}:level=disabled[aout]")
+    part = out.with_name(out.stem + ".part.mp4")
+    part.unlink(missing_ok=True)
+    run(["ffmpeg", "-n", "-v", "error", "-i", str(src), "-stream_loop", "-1", "-i", str(bgm),
+         "-filter_complex", ";".join(chain), "-map", "0:v", "-map", "[aout]",
+         "-c:v", "copy", "-c:a", o["acodec"], "-b:a", "192k", "-movflags", "+faststart", str(part)])
+    part.rename(out)
+    print(f"完成 {out}（{duration(out):.2f}s，配樂 {bgm.name}，{vol:+.1f} dB，duck={'開' if duck else '關'}）")
+
+
+# ---------- grid ----------
+def cmd_grid(p, name, t=None):
+    """抽一幀並畫上 100px 座標格線與字幕框位置，方便在 9:16 畫面上為圖片資訊卡／特效字卡找不擋臉的座標。"""
+    cfg = config(p)
+    o, st = cfg["output"], cfg["subtitle"]
+    video = p / "05_exports" / f"{name}.mp4"
+    total = duration(video)
+    at = total / 2 if t is None else min(max(0.0, t), max(0.0, total - 0.05))
+    outdir = Path(tempfile.mkdtemp(prefix="talkcut-grid-"))
+    raw, out = outdir / "frame.png", outdir / "grid.png"
+    run(["ffmpeg", "-n", "-v", "error", "-ss", f"{at:.2f}", "-i", str(video), "-frames:v", "1", str(raw)])
+    W, H = o["width"], o["height"]
+    lh = round(st["size_px"] * st["line_height"])
+    sub_b = st["top_y"] + lh * 2 + st["stroke_px"] * 4
+    draw = ["-font", st["font"]]
+    for x in range(100, W, 100):
+        c = "rgba(255,40,90,0.85)" if x % 500 == 0 else "rgba(255,40,90,0.4)"
+        draw += ["-stroke", c, "-strokewidth", "2" if x % 500 == 0 else "1", "-draw", f"line {x},0 {x},{H}",
+                 "-stroke", "none", "-fill", "#ff285a", "-pointsize", "24", "-annotate", f"+{x + 4}+26", str(x)]
+    for y in range(100, H, 100):
+        c = "rgba(0,200,255,0.85)" if y % 500 == 0 else "rgba(0,200,255,0.4)"
+        draw += ["-stroke", c, "-strokewidth", "2" if y % 500 == 0 else "1", "-draw", f"line 0,{y} {W},{y}",
+                 "-stroke", "none", "-fill", "#00d4ff", "-pointsize", "24", "-annotate", f"+6+{y - 6}", str(y)]
+    draw += ["-fill", "rgba(255,216,77,0.18)", "-stroke", "#ffd84d", "-strokewidth", "3",
+             "-draw", f"rectangle {st['box_left']},{st['top_y']} {st['box_right']},{sub_b}",
+             "-stroke", "none", "-fill", "#ffd84d", "-pointsize", "26",
+             "-annotate", f"+{st['box_left'] + 8}+{st['top_y'] - 8}", f"SUBTITLE ({st['box_left']}-{st['box_right']}, Y={st['top_y']})"]
+    run(["magick", str(raw), *draw, str(out)])
+    print(f"座標格線圖（{at:.2f}s / {total:.2f}s）：{out}")
+
+
+def main():
+    a = sys.argv[1:]
+    cmds = {"transcribe", "islands", "table", "render", "align", "subtitle", "animate", "music", "grid", "words", "verify"}
+    if len(a) < 2 or a[0] not in cmds:
+        sys.exit(__doc__)
+    p = project(a[1])
+    if a[0] == "render":
+        if len(a) < 3:
+            sys.exit("render 需要輸出名稱，例如 v01_粗剪")
+        cmd_render(p, a[2], dry="--dry-run" in a)
+    elif a[0] == "align":
+        if len(a) < 3:
+            sys.exit("align 需要成片名稱，例如 v07_3分鐘版")
+        cmd_align(p, a[2])
+    elif a[0] == "grid":
+        if len(a) < 3:
+            sys.exit("grid 需要成片名稱，例如 v01_粗剪 [秒數]")
+        cmd_grid(p, a[2], float(a[3]) if len(a) >= 4 else None)
+    elif a[0] == "verify":
+        if len(a) < 3:
+            sys.exit("verify 需要成片名稱，例如 v27_190版_13刀")
+        cmd_verify(p, a[2], a[a.index("--table") + 1] if "--table" in a else None)
+    elif a[0] == "words":
+        if len(a) < 4:
+            sys.exit("words 需要起訖秒數，例如 100 130")
+        cmd_words(p, float(a[2]), float(a[3]))
+    elif a[0] in ("subtitle", "animate", "music"):
+        if len(a) < 4:
+            sys.exit(f"{a[0]} 需要來源與輸出名稱，例如 v07_xxx v08_yyy")
+        {"subtitle": cmd_subtitle, "animate": cmd_animate, "music": cmd_music}[a[0]](p, a[2], a[3])
+    else:
+        {"transcribe": cmd_transcribe, "islands": cmd_islands, "table": cmd_table}[a[0]](p)
+
+
+if __name__ == "__main__":
+    main()

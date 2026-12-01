@@ -1,0 +1,97 @@
+<!doctype html>
+<!--
+  lifestyle-9x16 疊加特效字卡樣板（HyperFrames）。
+  - 9:16 滿版實拍背景上使用，預設採用高可讀性的半透明深色圓角卡片，放在 IG Reels 安全區（X 80–880、Y 260–1340）內。
+  - 擺放前先跑 `talkcut grid` 確認人臉位置，調整 #card 的 top / left 避開臉部與字幕（Y 1390 起）。
+  - 畫面狀態一律在 render(t) 裡由時間 t 直接算出（無狀態純函數），避免跳格渲染殘留狀態。
+  - 改完跑 `hyperframes check --json`，再 `hyperframes render --format mov --fps 30 -o renders/<名稱>.mov`（ProRes 4444 帶透明）。
+-->
+<html lang="zh-Hant" data-resolution="portrait">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      @font-face { font-family: "TC"; src: local("PingFang TC Semibold"), local("PingFangTC-Semibold"); font-weight: 600; }
+      @font-face { font-family: "TC"; src: local("PingFang TC Regular"), local("PingFangTC-Regular"); font-weight: 400; }
+      :root {
+        --ink: #ffffff;
+        --sub: #e5e7eb;
+        --accent: #ffd84d;
+        --glass: rgba(18, 18, 22, 0.78);
+        --border: rgba(255, 255, 255, 0.18);
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1080px; height: 1920px; overflow: hidden; background: transparent; }
+      #root { position: relative; width: 100%; height: 100%; font-family: "TC", sans-serif; color: var(--ink); }
+      /* 安全區：避開頂部 250px、右側按鈕 180px、底部字幕 1390px 起 */
+      #stage { position: absolute; left: 80px; top: 260px; width: 800px; height: 1080px; }
+      .card {
+        position: absolute;
+        left: 0;
+        top: 0;
+        max-width: 760px;
+        padding: 24px 32px;
+        border-radius: 24px;
+        background: var(--glass);
+        border: 2px solid var(--border);
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+      }
+      .tag {
+        display: inline-block;
+        font-size: 28px;
+        font-weight: 600;
+        color: #111111;
+        background: var(--accent);
+        padding: 4px 16px;
+        border-radius: 999px;
+        margin-bottom: 12px;
+      }
+      .headline { font-size: 40px; font-weight: 600; line-height: 1.35; }
+      .body { font-size: 30px; font-weight: 400; color: var(--sub); line-height: 1.4; margin-top: 8px; }
+    </style>
+  </head>
+  <body>
+    <!-- data-duration 要和下方 D 相同 -->
+    <div id="root" data-composition-id="main" data-start="0" data-duration="4" data-width="1080" data-height="1920">
+      <div id="stage" class="clip" data-start="0" data-duration="4" data-track-index="0" data-layout-allow-overlap>
+        <div id="card" class="card">
+          <div class="tag">Q&amp;A</div>
+          <div class="headline">範例問題或重點字卡</div>
+          <div class="body">補充說明文字（字級下限 28px）</div>
+        </div>
+      </div>
+    </div>
+    <script>
+      const D = 4;
+      const clamp = (x) => Math.min(1, Math.max(0, x));
+      const out2 = (x) => 1 - (1 - x) * (1 - x);
+      const back = (x) => { const c = 1.7, k = x - 1; return 1 + (c + 1) * k * k * k + c * k * k; };
+      const up = (t, t0, d = 0.32) => out2(clamp((t - t0) / d));
+      const down = (t, t0, d = 0.28) => 1 - clamp((t - t0) / d);
+      const $ = (q) => document.querySelector(q);
+
+      // 彈出進場 + 平滑淡出（適合實拍背景上的資訊卡／QA 卡）
+      const pop = (el, t, t0, t1) => {
+        const ki = clamp((t - t0) / 0.32);
+        const ko = down(t, t1 - 0.28, 0.28);
+        const s = 0.92 + 0.08 * back(ki);
+        el.style.opacity = Math.min(out2(ki), ko);
+        el.style.transform = `translateY(${(1 - out2(ki)) * 18}px) scale(${s})`;
+      };
+
+      const card = $("#card");
+      // 口白時間（成片秒數 → 本片秒數），例：「問題」 3.20→0.10
+      function render(t) {
+        pop(card, t, 0.1, D - 0.05);
+      }
+
+      const clock = { t: 0 };
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo(clock, { t: 0 }, { t: D, duration: D, ease: "none", onUpdate: () => render(clock.t) }, 0);
+      window.__timelines["main"] = tl;
+      render(0);
+      tl.seek(0);
+    </script>
+  </body>
+</html>

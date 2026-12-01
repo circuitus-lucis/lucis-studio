@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "deny": [
+      "Edit(projects/**/00_raw/**)"
+    ]
+  }
+}

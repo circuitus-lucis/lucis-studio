@@ -1,0 +1,73 @@
+<!doctype html>
+<!--
+  Reels 疊加動畫樣板（HyperFrames）。用法見 .claude/skills/talking-head-reel/SKILL.md「動畫」。
+  - 透明背景，內容放主畫面上方空白區 #band（X 180–900、Y 285–511，以畫面中線置中）。
+  - 畫面狀態一律在 render(t) 裡由時間 t 直接算出：渲染器會前後跳格取圖，
+    用多段補間動畫各自改同一個元素，往回跳時會殘留後一段的狀態。
+  - 時間 0 = 成片的 START 秒；每個動作的秒數用 `talkcut.py words` 查，並在註解寫下「口白 成片秒數→本片秒數」，剪接改動後才能快速重對。
+  - 改完跑 `hyperframes check --json`，再 `hyperframes render --format mov --fps 30 -o renders/<名稱>.mov`（ProRes 4444 帶透明）。
+-->
+<html lang="zh-Hant" data-resolution="portrait">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      @font-face { font-family: "TC"; src: local("PingFang TC Semibold"), local("PingFangTC-Semibold"); font-weight: 600; }
+      @font-face { font-family: "TC"; src: local("PingFang TC Regular"), local("PingFangTC-Regular"); font-weight: 400; }
+      :root { --ink: #ffffff; --muted: #9ca3af; --now: #ffd84d; --done: #4b5563; --line: #3a3a3a; --bad: #ff6b6b; --card: #1c1c1c; }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1080px; height: 1920px; overflow: hidden; background: transparent; }
+      #root { position: relative; width: 100%; height: 100%; font-family: "TC", sans-serif; color: var(--ink); }
+      #band { position: absolute; left: 180px; top: 285px; width: 720px; height: 226px; }
+      .abs { position: absolute; }
+      .c { left: 0; width: 720px; text-align: center; }
+      /* 字級下限 28px（手機可讀）；收尾的一句至少停 2 秒 */
+      #title { top: 80px; font-size: 44px; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <!-- data-duration 要和下方 D 相同 -->
+    <div id="root" data-composition-id="main" data-start="0" data-duration="5" data-width="1080" data-height="1920">
+      <div id="band" class="clip" data-start="0" data-duration="5" data-track-index="0" data-layout-allow-overlap>
+        <div id="title" class="abs c">範例標題</div>
+      </div>
+    </div>
+    <script>
+      const D = 5;
+      const clamp = (x) => Math.min(1, Math.max(0, x));
+      const out2 = (x) => 1 - (1 - x) * (1 - x);
+      const back = (x) => { const c = 2, k = x - 1; return 1 + (c + 1) * k * k * k + c * k * k; };
+      const up = (t, t0, d = 0.3) => out2(clamp((t - t0) / d));          // 0 → 1
+      const down = (t, t0, d = 0.3) => 1 - clamp((t - t0) / d);          // 1 → 0
+      const $ = (q) => document.querySelector(q);
+      // 在 [t0, t1) 顯示：淡入 0.3s、t1 前 0.25s 淡出，附帶位移
+      const show = (el, t, t0, t1 = null, dy = 12) => {
+        const k = Math.min(up(t, t0), t1 === null ? 1 : down(t, t1 - 0.25, 0.25));
+        el.style.opacity = k; el.style.transform = `translateY(${(1 - k) * dy}px)`; return k;
+      };
+      // 「砸進來」：放大到原尺寸，可帶旋轉
+      const slam = (el, t, t0, rot = 0) => {
+        const k = clamp((t - t0) / 0.22);
+        el.style.opacity = clamp(k * 2); el.style.transform = `rotate(${rot}deg) scale(${1.25 - 0.25 * out2(k)})`; return k;
+      };
+      // 像寫字一樣由左到右露出
+      const wipe = (el, t, t0, d = 0.8) => { const k = clamp((t - t0) / d); el.style.clipPath = `inset(0 ${(1 - k) * 100}% 0 0)`; el.style.opacity = k > 0 ? 1 : 0; };
+      const band = $("#band");
+
+      // 口白時間（成片秒數 → 本片秒數），例：「範例」 12.30→0.20
+      const title = $("#title");
+      function render(t) {
+        show(title, t, 0.2);
+        band.style.opacity = down(t, D - 0.35, 0.3);   // 退場
+      }
+
+      const clock = { t: 0 };
+      const tl = gsap.timeline({ paused: true });
+      tl.fromTo(clock, { t: 0 }, { t: D, duration: D, ease: "none", onUpdate: () => render(clock.t) }, 0);
+      window.__timelines["main"] = tl;
+      render(0);
+      tl.seek(0);
+    </script>
+  </body>
+</html>

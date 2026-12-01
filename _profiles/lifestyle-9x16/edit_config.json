@@ -1,0 +1,56 @@
+{
+  "_說明": "lifestyle-9x16（9:16 生活感口說 Reels：經驗分享／心路歷程／QA）。1.0x 原速保留自然呼吸感；若不想自動切停頓、只手動刪贅詞，將 silence_cut.enabled 改為 false。",
+  "profile": "lifestyle-9x16",
+  "output": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "vcodec": "libx264",
+    "acodec": "aac",
+    "loudness_lufs": -16,
+    "true_peak_db": -1.5,
+    "speed": 1.0
+  },
+  "layout": {
+    "mode": "cover",
+    "background": "#000000"
+  },
+  "audio": {
+    "voice_eq": "mild",
+    "_說明": "先濾低頻再算 -16 LUFS。可用：off（關閉）、mild（85Hz 高通防風切冷氣）、cafe（咖啡廳／室內近桌清低頻悶音＋微提人聲咬字）"
+  },
+  "silence_cut": {
+    "enabled": true,
+    "_說明": "溫和去長停頓（≥ 0.85s 才切），保留自然呼吸；改為 false 則完全不切靜音，只套用 取捨.json 的 remove",
+    "threshold_position": 0.5,
+    "min_silence_sec": 0.85,
+    "pad_before_sec": 0.1,
+    "pad_after_sec": 0.15
+  },
+  "transcribe": {
+    "enabled": true,
+    "model": "_library/whisper-models/ggml-large-v3-turbo.bin",
+    "language": "zh",
+    "prompt": "以下是繁體中文的口播內容，講的是（本片專有名詞）。"
+  },
+  "subtitle": {
+    "font": "/System/Library/Fonts/STHeiti Medium.ttc",
+    "size_px": 50,
+    "color": "#FFFFFF",
+    "stroke_color": "#000000",
+    "stroke_px": 3,
+    "shadow": true,
+    "max_chars_per_line": 13,
+    "line_height": 1.3,
+    "box_left": 180,
+    "box_right": 900,
+    "top_y": 1390,
+    "_位置": "螢幕上下約 8:2 偏下方並避開 Reels 底部文案與右側按鈕（X 180–900 置中，雙行 Y 1390–1520）"
+  },
+  "music": {
+    "file": "",
+    "volume_db": -20,
+    "duck_under_voice": true,
+    "fade_out_sec": 1.5
+  }
+}

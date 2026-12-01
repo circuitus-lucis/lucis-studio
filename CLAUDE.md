@@ -1,0 +1,41 @@
+# Lucis Studio
+
+AI Agent 原生的宣告式本地影音剪輯工作台（IG Reels、Stories、Shorts 與 SVG 動態場景）。分工：AI 從素材一路做到成片，使用者負責審內容與審片。
+
+## 新專案開案閘口（Intake Gate，必走）
+- **只要是全新專案（`projects/` 尚未有該專案資料夾），禁止直接建資料夾或開剪**：必須先依 `.claude/skills/new-reel-project/SKILL.md` 對使用者做一輪簡潔的「初次訪談」，確認 **(1) 專案類型分線、(2) 專案資料夾名、(3) 目標長度與剪輯節奏、(4) 包裝需求與專有名詞**。
+- 使用者確認後，一律執行 `python3 -I scripts/init_project.py <profile> <主題> ...` 建立標準化的初始資料夾架構，再引導使用者放素材。
+
+## 發布後收尾閘口（Post-Publish Archive Gate）
+- 只要使用者確認某專案「已發出／確定發布」，立刻先執行乾跑預覽：`python3 -I scripts/archive_project.py <專案> --keep <最終成片>`，列出將保留的定稿與將用 `trash` 清理的冗餘重剪檔（`01_clips/`、舊版成片、中繼卡片快取）及可釋放空間。
+- 使用者點頭後加 `--apply` 執行清理、自動回填 `brief.md` 發布日期、整包移入 `_archive/` 並 commit；`00_raw/` 永遠不自動刪除，僅印出大小與備份確認後可手動執行的 `trash` 指令。
+
+## 工作台原則
+- `projects/` 只放進行中的專案，資料夾命名 `YYYY-MM_主題`。
+- **多風格分線（`_profiles/`）**：不同拍攝比例與視覺風格各自獨立，避免上下文互染。可用分線（`init_project.py --list` 查看）：
+  - `talking-16x9`：16:9 橫拍自拍口播、黑底置中、1.25x 緊湊節奏、上方黑區概念動畫。
+  - `story-9x16`：9:16 一鏡到底質感限時動態（≤ 60s）、1.0x 原速自然口說、上下 8:2 字幕、圖片資訊卡疊加。
+  - `lifestyle-9x16`：9:16 一鏡到底生活感口說 Reels（經驗分享／心路歷程／QA）、1.0x 原速、上下約 8:2 字幕、圖片資訊卡＋特效字卡＋配樂。
+  - `svg-scene`：SVG 動畫圖鑑場景錄製（9:16 運鏡空景／表演片段）。
+  - 進入專案工作時，只讀本檔（通用規範）＋該專案 `brief.md` 指定的 `_profiles/<profile>/profile.md`，不混用其他分線的版型與美學設定。
+- **原始素材區 `00_raw/` 保護**：`init_project.py` 僅在建立全新專案時建好空的 `00_raw/` 方便使用者直接用 Finder 拖檔；**建立完成後 `00_raw/` 嚴格唯讀，嚴禁 AI 在其中新增、修改、搬移或刪除任何檔案**（`.claude/settings.json` 亦對 Claude Code 鎖定此規則），`talkcut` 只讀這個資料夾。
+- 已發布的專案清理後整包移到 `_archive/`，資料夾名稱不變；清理的留刪原則見 talking-head-reel skill「發布後收尾」。
+- 跨專案共用的素材（配樂、音效、B-roll、字型、LUT、片頭片尾、品牌）放 `_library/`，專案內只引用、不複製。
+- 可重複使用的處理流程寫成 `scripts/` 裡的腳本，不要每次重打一長串 ffmpeg。開案建架構用 `scripts/init_project.py`，發布後清理封存用 `scripts/archive_project.py`，口播剪輯用 `scripts/talkcut/talkcut.py`，疊加動畫用 HyperFrames（`scripts/hyperframes/`，CLI 固定版本），SVG 動畫場景用 `scripts/svgreel/svgreel.py`。
+
+## 剪輯流程
+- 剪法的唯一依據是 `04_edit/取捨.json`：出場順序、要剪的範圍（每刀附原因）、整段保留的範圍。`候選片段.tsv` 與 `剪輯表.csv` 由 `talkcut` 產生，要改剪法先改取捨表再重跑。
+- SVG 場景片段的剪法依據改為 `04_edit/shot_<描述>.json`（鏡頭規格），成片由它重建；要改先改規格、換版本號重渲染，規格寫法見 svg-scene-reel skill。
+- `04_edit/edit_config.json` 管版型、響度、變速、切靜音、轉錄、字幕樣式與配樂；改樣式先改這份。
+- 先定內容、再做包裝：剪法（文字稿）經使用者確認後才出片；剪接內容鎖定後才做字幕、圖片資訊卡、動畫與配樂。剪接一改，包裝就得重新對時間。
+- 大幅刪改（超過全片一成，或會動到已做好的動畫／資訊卡）先列刀單（台詞、秒數、理由）給使用者確認再動手。
+- 成片放 `05_exports/`，命名 `vNN_描述.mp4`，版本號遞增，ffmpeg 一律用 `-n`。只有要給使用者審的版本進 `05_exports/`；自我檢查用的中間版輸出到暫存目錄。
+- 交給使用者審片前先自我檢查，兩項都要做：
+  - 畫面：抽幀拼成縮圖總覽並實際看圖，確認構圖、字幕、資訊卡／動畫（不遮臉、不超區）與黑邊；
+  - 剪點：成片重新轉逐字稿（`talkcut verify`），逐一核對每個接點沒有切到字或殘音。
+
+## 平台共通規格
+- 輸出容器與編碼：1080×1920（9:16）、30fps、H.264 + AAC。
+- 響度：每支原始檔先各自調到 -16 LUFS（`talkcut` 自動處理）。
+- 版型、字幕位置、安全區與字卡樣式因分線而異，以該專案對應的 `_profiles/<profile>/profile.md` 與 `04_edit/edit_config.json` 為準。
+- IG Reels 長度上限：待確認；IG Story（限時動態）上限 60 秒。

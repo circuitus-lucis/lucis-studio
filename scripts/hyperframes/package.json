@@ -1,0 +1,11 @@
+{
+  "name": "reels-studio-hyperframes",
+  "private": true,
+  "description": "HyperFrames CLI（HTML 動畫渲染成影片），版本固定",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "hyperframes": "0.9.94"
+  }
+}
