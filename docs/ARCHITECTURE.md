@@ -87,7 +87,7 @@ flowchart TB
 ### ADR-03：Remotion 採官方 Agent Skills ＋ 內建本機 Range HTTP 伺服器
 - **背景**：Remotion 官方已棄用舊版託管 `@remotion/mcp`，改以 Agent Skills（`remotion-dev/skills`）＋ Studio WebMCP 提供代理能力；同時 Remotion 渲染 `<OffthreadVideo>` 需要可隨機定位的 HTTP 來源。
 - **決策**：
-  1. 透過 `remotion skills add` 安裝 14 套官方 Skills 至 `.agents/skills/`。
+  1. 將官方 Remotion Skills 收斂於 `docs/vendor-skills/remotion/`（透過 `SKILL.md` 路由表按需讀取），**移出頂層自動發現區**，避免 14 個細碎 Skill 在與 Remotion 無關的日常對話中也常駐佔用系統提示詞。
   2. `remotion_adapter.py render-master` 在執行期間於 `127.0.0.1:0` 啟動一次性唯讀執行緒 HTTP 伺服器（完整支援 `Accept-Ranges` / `206 Partial Content`），直接對應專案目錄與 `_library/`，**零複製串流原始 4K 影片，嚴格維持 `00_raw/` 唯讀且不佔雙倍硬碟空間**。
 
 ### ADR-04：單格紙本手繪分鏡採「原色版＋Divide-Blur 淨化版」雙軌輸出
@@ -117,4 +117,19 @@ flowchart TB
 3. **檔案落點與記帳**：
    - 產出統一放 `02_graphics/<gen_id>/`（中繼快取放 `previews/` 或 `renders/`，讓 `archive_project.py` 自動識別清理）。
    - 任何扣點或花費必追加一筆 JSONL 至 `04_edit/cost_log.jsonl`。
-4. **同步更新文件**：依 [CLAUDE.md](../CLAUDE.md) 紀律更新 `docs/SPEC.md`、對應 Skill（如 `vfx-director`）與 `CHANGELOG.md`。
+4. **同步更新文件**：依 [CLAUDE.md](../CLAUDE.md) 紀律更新 `docs/CAPABILITIES.tsv`、`docs/RADAR.md`、`docs/SPEC.md`、對應 Skill（如 `vfx-director`）與 `CHANGELOG.md`，並執行 `python3 -I scripts/check_context_budget.py`。
+
+---
+
+## 6. 上下文預算與漸進揭露（Progressive Disclosure）
+
+隨著 Studio 橫向擴張到更多多媒體領域（影音、音訊、海報、互動網頁）與更多外部開源工具，必須確保「每次啟動新對話的預載上下文成本維持 **O(1) 常數級**」：
+
+| 層級 | 載入時機 | 檔案範圍 | 硬性預算上限 |
+|---|---|---|---|
+| **Tier 0：常駐啟動層** | 每次對話自動預載 | `CLAUDE.md` ＋ 頂層自動發現 Skills 的 YAML frontmatter | `CLAUDE.md` ≤ 80 行 / 9 KB；頂層 Skill ≤ 12 個、frontmatter 總量 ≤ 4.5 KB |
+| **Tier 1：任務路由層** | 命中任務時按需讀取 | 當前 1 條 `_profiles/<profile>/profile.md` ＋ 1–2 支 `.claude/skills/` ＋ `docs/CAPABILITIES.tsv`（每引擎僅 1 行） | 單支自建 `SKILL.md` ≤ 120 行 |
+| **Tier 2：深度參考層** | 修改系統或寫複雜元件時按需讀取 | `docs/ARCHITECTURE.md`、`docs/SPEC.md`、`docs/RADAR.md`、`docs/vendor-skills/<tool>/`、腳本原始碼 | **啟動成本 0 bytes**（無限擴充不影響日常對話） |
+
+- **自動化守門**：[check_context_budget.py](../scripts/check_context_budget.py) 會檢查上述全部硬上限，並強制確認 `scripts/engines/*.py` 每支引擎皆已登記於 [CAPABILITIES.tsv](CAPABILITIES.tsv)。
+- **持續演化閉環**：收到外部 GitHub 開源連結或新模型時，由 [.claude/skills/repo-scout/SKILL.md](../.claude/skills/repo-scout/SKILL.md) 執行重疊／缺口體檢、四級取用決策（`Lv.0`–`Lv.3`）與 [RADAR.md](RADAR.md) 留痕。

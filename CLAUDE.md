@@ -48,6 +48,10 @@ AI Agent 原生的宣告式本地影音剪輯工作台（IG Reels、Stories、Sh
 - 版型、字幕位置、安全區與字卡樣式因分線而異，以該專案對應的 `_profiles/<profile>/profile.md` 與 `04_edit/edit_config.json` 為準。
 - IG Reels 長度上限：待確認；IG Story（限時動態）上限 60 秒。
 
+## 成長與上下文預算紀律（O(1) 漸進揭露）
+- **外部開源評估**：收到外部 GitHub Repo、Skill 或新模型連結時，一律依 `.claude/skills/repo-scout/SKILL.md` 先查 [docs/CAPABILITIES.tsv](docs/CAPABILITIES.tsv) 與 [docs/RADAR.md](docs/RADAR.md) 分析重疊與缺口，優先選輕量可抽換方案並留痕於 `docs/RADAR.md`。
+- **嚴禁常駐上下文膨脹**：外部多包 Skill 嚴禁直接散落至頂層 `.agents/skills/` 或 `.claude/skills/`，一律收斂至 `docs/vendor-skills/<tool>/` 按需查閱；修改工作台規範或新增引擎後，必跑 `python3 -I scripts/check_context_budget.py` 確認常駐啟動預算 PASS。
+
 ## 版本更新與 Release Note 紀律
 - 每次對工作台工具（`scripts/`）、分線規範（`_profiles/`）、技能（`.claude/skills/`）或本文件進行有感更新並推送至 GitHub 時，**必須同步更新 [CHANGELOG.md](CHANGELOG.md)**，依 `Added / Changed / Fixed` 清楚條列改動與原因。
 - 累積到一個版本里程碑（或使用者要求發版／push 更新）時，以 Semantic Versioning（`vMAJOR.MINOR.PATCH`）打 tag 並用 `gh release create` 建立對應的 GitHub Release Notes（內容精簡對齊 `CHANGELOG.md`）。

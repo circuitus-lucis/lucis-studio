@@ -1,0 +1,14 @@
+id	layer	kind	script	cost	inputs	outputs	when_to_use
+init_project	L4_harness	lifecycle	scripts/init_project.py	free	profile,topic	project_skeleton	新專案開案必走（依 _profiles 建立標準目錄與唯讀保護）
+archive_project	L4_harness	lifecycle	scripts/archive_project.py	free	project,keep_mp4	archived_project	發布確認後乾跑預覽、trash 清理廢片快取並移入 _archive/
+check_context_budget	L4_harness	qa	scripts/check_context_budget.py	free	repo	budget_report	新增 Skill、引擎或發版前檢查常駐啟動上下文是否超標
+talkcut	L2_L5_core	video_speech	scripts/talkcut/talkcut.py	free	00_raw,取捨.json,字幕稿.txt	mp4,srt,words.json	口播轉錄、靜音粗剪、三視窗驗剪點、靜態字幕、資訊卡/cutaway、SFX、配樂閃避、抽幀
+shot_logger	L2_perceive	video_vision	scripts/engines/shot_logger.py	free	00_raw	media_catalog.json,sheets	多分鏡/無聲 B-roll/多機位掃描建聯絡表、HDR/60fps 識別與音訊對齊
+storyboard_prep	L2_perceive	storyboard	scripts/engines/storyboard_prep.py	free	00_storyboard	storyboard_panels,storyboard.md,animatic	單格紙本手繪轉正、Divide-Blur 去陰影線稿淨化與免費動態草稿
+beat_detect	L2_perceive	audio_rhythm	scripts/engines/beat_detect.py	free	audio_file	beats.json	配樂 BPM、拍點、重拍與瞬態重擊分析（對拍切鏡與卡點特效用）
+timeline_compiler	L5_compile	multitrack	scripts/engines/timeline_compiler.py	free	timeline.json	proxy_mp4,mp4,qa_strip,fcpxml	多軌聲畫解耦渲染（J/L-Cut/B-roll/HDR→SDR/轉場）、文法 lint、Proxy 秒剪與 FCPXML 匯出
+remotion_adapter	L5_engine	motion_vfx	scripts/engines/remotion_adapter.py	free	timeline.json,words.json,beats.json	still_png,prores4444_mov,master_mp4	誇張動態字幕、3D/粒子字卡、鏡頭震動、手繪單幀對比與全片 Master 合成
+higgsfield_adapter	L5_engine	gen_vfx	scripts/engines/higgsfield_adapter.py	credits	timeline.json,sketch_ref,start_frame	keyframe_png,take_mp4,cost_log.jsonl	寫實/超現實生成式 VFX、Soul ID 角色一致、Cinema Studio（必走 estimate 與 --approved）
+seam_qa	L4_qa	visual_qa	scripts/engines/seam_qa.py	free	mp4,timeline.json	seam_qa_png	特效與切出鏡頭「入前/入點/出前/出後」4 幀接縫視覺品管
+svgreel	L5_engine	vector_scene	scripts/svgreel/svgreel.py	free	shot_json,svg_atlas	9x16_mp4	《SVG 動畫圖鑑》互動向量場景虛擬時鐘逐幀運鏡錄製（CC BY 4.0）
+hyperframes	L5_engine	html_overlay	scripts/hyperframes/overlay_template.html	free	html_template	prores4444_mov	極輕量 2D HTML 概念字卡（舊 16:9 系列與簡單毛玻璃卡）

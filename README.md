@@ -76,18 +76,21 @@ lucis-studio/
 ├── CLAUDE.md                        # 工作台憲法、開案／點數／收尾閘口與 Release Note 紀律
 ├── CHANGELOG.md                     # 版本更新紀錄（Keep a Changelog）
 ├── docs/
-│   ├── ARCHITECTURE.md              # 系統五層中控架構、雙入口流程與設計決策（ADR）
-│   └── SPEC.md                      # 所有宣告式規格 Schema（timeline.json 等）與安全契約
+│   ├── ARCHITECTURE.md              # 系統五層中控架構、雙入口流程、ADR 與漸進揭露設計
+│   ├── SPEC.md                      # 所有宣告式規格 Schema（timeline.json 等）與安全契約
+│   ├── CAPABILITIES.tsv             # 全 Studio 單行能力總表（O(1) 查詢入口）
+│   ├── RADAR.md                     # 開源工具與新模型技術雷達帳本
+│   └── vendor-skills/               # 外部套件按需知識庫（如 Remotion，啟動成本 0 bytes）
 ├── .claude/
 │   ├── settings.json                # 禁止 AI 修改 00_raw/** 與 00_storyboard/**
 │   └── skills/
 │       ├── new-reel-project/        # 新專案初次訪談閘口（Intake Gate）
+│       ├── repo-scout/              # 外部 GitHub 開源工具重疊／缺口體檢與四級吸收協議
 │       ├── storyboard-to-spec/      # 單格紙本手繪分鏡解讀與免費 Animatic SOP
 │       ├── multi-shot-editor/       # 多分鏡多素材視覺場記、多軌剪輯與 FCPXML SOP
 │       ├── vfx-director/            # Remotion + Higgsfield 點數閘口與 Seam QA SOP
 │       ├── talking-head-reel/       # 口播素材 → 成片完整 SOP
 │       └── svg-scene-reel/          # SVG 動畫圖鑑場景錄製 SOP
-├── .agents/skills/remotion-*/       # 官方 Remotion Agent Skills
 ├── _profiles/                       # 多風格分線設定（獨立上下文）
 │   ├── cinema-9x16/                 # 多分鏡多素材＋手繪分鏡＋多引擎特效旗艦
 │   ├── story-9x16/
@@ -97,6 +100,7 @@ lucis-studio/
 ├── scripts/
 │   ├── init_project.py              # 依分線建立標準化新專案骨架
 │   ├── archive_project.py           # 發布後乾跑預覽、trash 清理冗餘檔並封存至 _archive/
+│   ├── check_context_budget.py      # 常駐啟動上下文預算自動守門員（防 O(N) 膨脹）
 │   ├── engines/                     # 多分鏡與多引擎中控適配器
 │   │   ├── shot_logger.py           # AI 視覺場記聯絡表與多機位音訊對齊
 │   │   ├── storyboard_prep.py       # 單格紙本手繪轉正淨化與免費 Animatic

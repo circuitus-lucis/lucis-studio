@@ -6,7 +6,7 @@ description: Lucis Studio 多引擎誇張特效中控調度技能：引擎路由
 # 多引擎誇張特效調度（VFX Director）
 
 核心工具：
-- Remotion 特效與 Master 合成：`python3 -I scripts/engines/remotion_adapter.py`（並搭配已安裝於 `.agents/skills/remotion-*` 的官方 Remotion Agent Skills）
+- Remotion 特效與 Master 合成：`python3 -I scripts/engines/remotion_adapter.py`（需要查官方 Remotion 寫法時，按需閱讀 [docs/vendor-skills/remotion/SKILL.md](../../../docs/vendor-skills/remotion/SKILL.md) 路由表）
 - Higgsfield CLI（吃現有年費點數）：`python3 -I scripts/engines/higgsfield_adapter.py`
 - 特效接縫四幀自檢：`python3 -I scripts/engines/seam_qa.py`
 - SFX 混音與抽幀：`python3 -I scripts/talkcut/talkcut.py sfx` / `extract-frame`
@@ -23,7 +23,7 @@ description: Lucis Studio 多引擎誇張特效中控調度技能：引擎路由
 | 轉場撞擊聲、Whoosh、Riser、Pop | **`sfx`**（`_library/sfx/index.tsv`） | 免費 | 誇張特效必配，強化視覺體感 |
 
 ## 2. Remotion 程式化特效工作流（零點數主力）
-1. **寫元件前**：參考本專案 `.agents/skills/remotion-best-practices` 等官方 Remotion Skills；所有動畫必須是 `useCurrentFrame()` 驅動的無狀態純函數，並嚴守 1080×1920 30fps 與安全區規範。
+1. **寫元件前**：按需查閱 [docs/vendor-skills/remotion/SKILL.md](../../../docs/vendor-skills/remotion/SKILL.md) 對應子參考；所有動畫必須是 `useCurrentFrame()` 驅動的無狀態純函數，並嚴守 1080×1920 30fps 與安全區規範。
 2. **先對齊錨點**：若 `timeline.json` 使用 `anchor_word` 或 `anchor_beat`，先跑：
    ```bash
    python3 -I scripts/engines/remotion_adapter.py resolve-anchors <專案>

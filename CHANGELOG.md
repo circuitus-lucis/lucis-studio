@@ -5,6 +5,21 @@
 
 ---
 
+## [Unreleased]
+
+### Added
+- **開源成長與吸收機制（Repo Scout Harness）**：
+  - `.claude/skills/repo-scout/SKILL.md`：收到外部 GitHub 開源連結或新模型時的 5 步體檢協議（重疊／缺口分析、授權與安全審查、四級取用策略 `Lv.0`–`Lv.3`）。
+  - `docs/CAPABILITIES.tsv`：全 Studio 單行能力總表，讓 AI 以 O(1) 成本掌握所有工具與適配器。
+  - `docs/RADAR.md`：技術雷達與評估帳本，記錄所有評估過的外部專案與決策依據。
+- **常駐啟動上下文預算守門員（`scripts/check_context_budget.py`）**：自動檢查 `CLAUDE.md` 行數／大小、頂層自動發現 Skill 數量與 frontmatter 總量，以及 `scripts/engines/` 索引覆蓋率，防止系統隨規模擴張造成啟動上下文過載。
+
+### Changed
+- **外部多包 Skill 漸進揭露重構**：將 14 包重複展開的官方 Remotion Skills 自頂層自動發現區 `.agents/skills/` 收斂至按需參考區 `docs/vendor-skills/remotion/`（由 `vfx-director` 按需載入），常駐啟動 Skill 數立刻由 20 個降至 7 個、啟動成本降回 O(1)。
+- 更新 `CLAUDE.md`、`docs/ARCHITECTURE.md` 與 `README.md`，納入三層漸進揭露預算規範。
+
+---
+
 ## [0.2.0] - 2026-12-03
 
 重大架構升級：**從口播剪輯工具進化為「多分鏡／多素材 AI 自動化剪輯 ＋ 多引擎誇張特效中控中心 ＋ 單格紙本手繪分鏡管線」**，完整向下相容 `v0.1.0` 所有分線與 `talkcut` 指令。
