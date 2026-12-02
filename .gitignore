@@ -43,12 +43,17 @@ _library/
 
 # 素材與中繼渲染目錄防誤推保險
 **/00_raw/
+**/00_storyboard/
 **/01_clips/
 **/03_audio/
 **/05_exports/
 **/02_graphics/cards/
 **/02_graphics/cards_*/
 **/02_graphics/**/renders/
+**/02_graphics/**/previews/
+**/04_edit/media_index/
+**/04_edit/storyboard_panels/
+**/04_edit/frames/
 
 # 系統與工具本機快取
 .DS_Store
@@ -56,5 +61,6 @@ _library/
 .gstack/
 node_modules/
 .hyperframes/
+.remotion/
 __pycache__/
 graphify-out/

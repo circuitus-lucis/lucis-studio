@@ -1,0 +1,265 @@
+# Lucis Studio 宣告式規格與介面契約（SPEC）
+
+> 適用版本：**`v0.2.0`**  
+> 本文件定義 `04_edit/` 與 `_library/` 中所有宣告式檔案的正式 Schema、欄位語意、目錄唯讀邊界，以及各引擎工具的 Exit Code 安全契約。系統架構脈絡見 [ARCHITECTURE.md](ARCHITECTURE.md)。
+
+---
+
+## 1. 標準專案目錄契約
+
+由 [init_project.py](../scripts/init_project.py) 建立（`cinema-9x16` 預設啟用全部目錄；一般口播分線加 `--storyboard` 亦會建立 `00_storyboard/`）：
+
+| 路徑 | 權限（AI 視角） | 用途 | 封存行為（`archive_project.py`） |
+|---|---|---|---|
+| `00_raw/` | **嚴格唯讀** | 原始實拍、B-roll、多機位影片 | 永遠不自動刪除，僅提示大小 |
+| `00_storyboard/` | **嚴格唯讀** | 單格大張紙本手繪分鏡拍照原檔 | 永遠永久保留 |
+| `01_clips/` | 讀寫（快取） | `talkcut` / `timeline_compiler` 切片快取（`.mkv`） | 自動 `trash` |
+| `02_graphics/` | 讀寫 | 資訊卡原圖、動畫原始碼、引擎生成 Takes | 保留原圖、原始碼與 `selected` Take；`trash` 廢片 Takes 與 `cards*`/`renders`/`previews`/`.remotion`/`.hyperframes`/`node_modules` |
+| `03_audio/` | 讀寫 | 專案專屬配樂或音效 | 若為空目錄自動 `trash` |
+| `04_edit/` | 讀寫（核心規格） | 所有宣告式規格、逐字稿與記帳紀錄 | 保留規格檔；`trash` 可重建之 `media_index/`、`storyboard_panels/`、`frames/` |
+| `05_exports/` | 寫入（`-n` 禁覆蓋） | 交付審片版、Animatic、Proxy、FCPXML | 僅保留 `--keep` 指定之定稿，其餘 `trash` |
+| `06_publish/` | 讀寫 | 上架文案、封面素材 | 若為空目錄自動 `trash` |
+| `brief.md` | 讀寫 | 專案簡報與定位 | 自動回填發布日期並保留 |
+
+---
+
+## 2. `04_edit/timeline.json`（v2.0 多軌中控時間軸規格）
+
+`cinema-9x16`（及由 `timeline_compiler.py from-talkcut` 升級之專案）的唯一總控規格檔。
+
+### 2.1 頂層結構
+
+```json
+{
+  "version": "2.0",
+  "profile": "cinema-9x16",
+  "output": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "vcodec": "libx264",
+    "acodec": "aac",
+    "true_peak_db": -1.5,
+    "compositor": "remotion"
+  },
+  "pacing": {
+    "max_shot_sec": 3.5
+  },
+  "kinetic_subtitles": {
+    "enabled": true,
+    "style": "pop",
+    "top_y": 1380,
+    "font_size": 56,
+    "accent_color": "#FFD84D",
+    "highlight_words": ["關鍵詞"]
+  },
+  "video_tracks": [],
+  "audio_tracks": [],
+  "generators": {}
+}
+```
+
+| 欄位 | 型別 | 必填 | 說明 |
+|---|---|---|---|
+| `version` | string | 是 | 固定 `"2.0"` |
+| `profile` | string | 否 | 對應 `_profiles/<profile>` 名稱 |
+| `output.compositor` | `"ffmpeg" \| "remotion"` | 否 | 建議最終合成器（仍可手動指定呼叫任一編譯器） |
+| `pacing.max_shot_sec` | number | 否 | 若設定，`timeline_compiler.py lint` 會對超過此秒數的 V1 鏡頭發出 `[WARN]` |
+| `kinetic_subtitles` | object | 否 | Remotion `MasterComposition` 動態字幕設定（需先存在 `04_edit/words.json`）；`style` 可用 `"pop" \| "neon" \| "clean"` |
+
+### 2.2 `video_tracks[]` 與視訊片段（Video Clip）
+
+慣例軌道分層（由底往上疊加）：
+- **`V1_main`**（`type: "main"`）：主敘事軌（A-roll、主分鏡、VFX 替換鏡頭），對應 FCPXML 主 spine（`lane=0`）。
+- **`V2_broll`**（`type: "broll"`）：切出鏡頭、B-roll、特寫插鏡（L-Cut 蓋在 V1 上），對應 FCPXML `lane=1`。
+- **`V3_fx_overlay`**（`type: "overlay"`）：透明 ProRes 4444 動畫、Remotion 內聯字卡、圖片資訊卡與去背前景，對應 FCPXML `lane=2`。
+
+每個 `clips[]` 物件支援欄位：
+
+| 欄位 | 型別 | 說明 |
+|---|---|---|
+| `id` | string | 鏡頭唯一識別碼（如 `c01`、`b01`、`ov01`） |
+| `source` | string | 專案內或 `_library/` 相對路徑（與 `generator_ref` 擇一） |
+| `generator_ref` | string | 指向 `generators.<id>`；編譯器自動取其 `rendered_file` 或 `status == "selected"` 之 take |
+| `timeline_start` | number | 在成片時間軸上的起始秒數 |
+| `in` / `out` | number | 原始素材裁切起訖秒數（選填；若缺省則取完整素材） |
+| `duration` | number | 成片上的呈現秒數（優先於 `(out - in) / speed`） |
+| `speed` | number | 變速倍率（預設 `1.0`；如 60fps 慢動作設 `0.5`） |
+| `framing` | `"cover" \| "contain" \| "letterbox"` | 構圖縮放模式（預設 `"cover"`） |
+| `hdr_to_sdr` | boolean | 若來源為 HLG/PQ HDR，設 `true` 自動做 tone-mapping 防發灰 |
+| `shot_size` | `"EWS" \| "WS" \| "MS" \| "CU" \| "ECU"` | 景別標記；供 `lint` 偵測同來源同景別跳切 |
+| `fade` | number | 透明淡入／淡出秒數（V2/V3 適用） |
+| `transition_in` | `{ "type": string, "dur": number }` | V1 轉場入點；支援 `dissolve`、`fade`、`fadeblack`、`flash`、`wipe_left`、`wipe_right`、`whip_pan`、`whip_right`、`zoom` |
+| `x` / `y` / `width` | number \| `"center"` | V3 疊加定位與縮放寬度（FFmpeg 合成器使用） |
+| `shake` / `zoom_punch` / `glitch` | number / number / boolean | Remotion `MasterComposition` 鏡頭動勢特效（`shake` 0–1、`zoom_punch` 如 `0.15`） |
+| `anchor_word` / `anchor_occurrence` / `anchor_offset` | string / int / number | 相對口白詞錨點；執行 `remotion_adapter.py resolve-anchors` 後自動換算並回寫 `timeline_start` |
+| `anchor_beat` / `anchor_strong_beat` / `anchor_offset` | int / boolean / number | 相對 `beats.json` 拍點索引錨點；同上自動解析回寫 `timeline_start` |
+
+### 2.3 `audio_tracks[]` 與音訊片段（Audio Clip）
+
+慣例軌道分層（聲畫完全解耦，天然支援 J-Cut / L-Cut）：
+- **`A1_voice`**（`type: "voice"`）：主口播人聲。每段自動依來源檔測 EBU R128 響度補償至 `lufs`（預設 `-16`）並前置 `voice_eq`（`"off" \| "mild" \| "cafe"`）。
+- **`A2_ambience`**（`type: "ambience"`）：B-roll 現場環境音，以 `volume_db`（預設 `-18`）墊底保留臨場感。
+- **`A3_sfx`**（`type: "sfx"`）：單點音效事件，支援 `sfx_id`（查 `_library/sfx/index.tsv`）或 `file`、`timeline_start`、`volume_db`（預設 `-10`），亦支援 `anchor_word` / `anchor_beat`。
+- **`A4_music`**（`type: "music"`）：軌道層級直接設 `file`、`volume_db`（預設 `-20`）、`duck_under_voice`（預設 `true`，以 `A1_voice` 驅動側鏈壓縮）、`fade_out_sec`（預設 `1.5`）。
+
+### 2.4 `generators`（外部引擎生成任務規格）
+
+#### Remotion Generator
+```json
+"fx_card": {
+  "engine": "remotion",
+  "composition": "StatBurst3D",
+  "duration": 2.4,
+  "sketch_ref": "04_edit/storyboard_panels/p02_clean.png",
+  "props": {
+    "variant": "stat_burst",
+    "tag": "FOCUS",
+    "value": "10X",
+    "headline": "關鍵突破",
+    "accentColor": "#FFD84D",
+    "topY": 320
+  },
+  "rendered_file": "02_graphics/fx_card/renders/fx_card.mov"
+}
+```
+
+#### Higgsfield Generator
+```json
+"fx_hf_01": {
+  "engine": "higgsfield",
+  "stage": "keyframe",
+  "keyframe_model": "flux_2",
+  "video_model": "<video_job_type>",
+  "workflow": "",
+  "prompt": "...",
+  "keyframe_prompt": "...",
+  "video_prompt": "...",
+  "params": {},
+  "keyframe_params": {},
+  "video_params": {},
+  "soul_id": "lucis_main",
+  "sketch_ref": "04_edit/storyboard_panels/p01_clean.png",
+  "start_frame_from": { "source": "00_raw/A01.MOV", "at": 5.80 },
+  "end_frame_from": null,
+  "max_retries": 2,
+  "keyframe_takes": [
+    {
+      "take": 1, "file": "02_graphics/fx_hf_01/keyframe_take01.png",
+      "model": "flux_2", "fingerprint": "<sha256_16>", "job_id": "...",
+      "credits": 1.0, "status": "selected", "created_at": "2026-12-02T..."
+    }
+  ],
+  "takes": []
+}
+```
+- **兩段式串接規則**：當 `stage == "video"` 時，`higgsfield_adapter.py` 依序自動挑選 `--start-image`：① `keyframe_takes` 中 `status == "selected"` 的圖片 → ② `start_frame_from` 自動抽出的無損實拍幀 → ③ `sketch_ref` 淨化線稿。
+
+---
+
+## 3. 感知與場記資料契約
+
+### 3.1 `04_edit/media_catalog.json`（由 `shot_logger.py` 維護）
+
+```json
+{
+  "version": "1.0",
+  "updated_at": "ISO-8601",
+  "project": "2026-12_主題",
+  "clips": [
+    {
+      "id": "M01",
+      "file": "IMG_2001.MOV",
+      "path": "00_raw/IMG_2001.MOV",
+      "fingerprint": "<16-char hash>",
+      "tech": {
+        "width": 1080, "height": 1920, "orientation": "portrait", "aspect": "1080:1920",
+        "fps": 60.0, "slowmo_capable": true, "duration": 8.4,
+        "vcodec": "hevc", "pix_fmt": "yuv420p10le",
+        "color_transfer": "arib-std-b67", "is_hdr": true, "has_audio": true, "rotation": 0
+      },
+      "scene_cuts": [3.2, 6.1],
+      "subclips": [{ "id": "s01", "start": 0.0, "end": 3.2, "dur": 3.2 }],
+      "contact_sheet": "04_edit/media_index/sheets/IMG_2001.png",
+      "contact_tiles": 6,
+      "transcript_exists": false,
+      "sync": { "ref_file": "IMG_2000.MOV", "offset_sec": 1.42, "confidence": 0.87 },
+      "annotations": {
+        "role": "b_roll",
+        "shot_size": "CU",
+        "camera_move": "push_in",
+        "usable_ranges": [[1.2, 4.5]],
+        "visual_summary": "手沖咖啡熱氣特寫",
+        "mood": "calm",
+        "tags": ["咖啡", "特寫"],
+        "audio_notes": "水聲清脆可當 A2 環境音"
+      }
+    }
+  ]
+}
+```
+- **增量快取保證**：重跑 `shot_logger.py scan` 時，只要 `fingerprint` 不變且聯絡表存在即跳過，並**保留既有的 `annotations` 與 `sync` 欄位**。
+
+### 3.2 `04_edit/storyboard.md` 與 `04_edit/storyboard_panels/manifest.json`
+- `storyboard.md` 表格第 1 欄必須包含格號（如 `` `p01` ``），第 3 欄為秒數（如 `2.5s`），供 `storyboard_prep.py animatic` 自動解析；第 4 欄文字會自動印在 Animatic 底部作為對照標註。
+- `manifest.json` 記錄每格 `panel`、`source`、`source_path`、`color_path`（原色版）、`clean_path`（線稿淨化版）與 `hash`。
+
+### 3.3 `04_edit/words.json`（由 `talkcut.py align` 同步產出）
+```json
+{
+  "video": "v01_粗剪.mp4",
+  "duration": 42.5,
+  "cues": [{ "index": 0, "para_index": 0, "start": 0.2, "end": 3.6, "text": "..." }],
+  "words": [{ "word": "爆炸", "start": 1.4, "end": 2.1, "cue_index": 0 }]
+}
+```
+- 連續英數自動合併為單詞，中文單字逐一對齊，直接相容 Remotion `KineticSubtitle` 與 `anchor_word` 查詢。
+
+### 3.4 `04_edit/beats.json`（由 `beat_detect.py analyze` 產出）
+```json
+{
+  "audio": "bgm.mp3",
+  "duration": 60.0,
+  "bpm": 120.0,
+  "beat_period_sec": 0.5,
+  "beats": [0.5, 1.0, 1.5],
+  "strong_beats": [0.5, 2.5, 4.5],
+  "impact_peaks": [{ "t": 12.5, "strength": 0.94 }],
+  "energy_curve": [{ "t": 0.0, "energy": 0.35 }]
+}
+```
+
+### 3.5 成本記帳與上傳快取
+- **`04_edit/cost_log.jsonl`**（每行一筆不可變紀錄）：`timestamp`, `engine`, `gen_id`, `stage`, `take`, `model`, `job_id`, `credits_spent`, `balance_after`, `fingerprint`, `file`。
+- **`04_edit/upload_cache.json`**：`{ "<file_sha256>": { "upload_id": "...", "file": "...", "uploaded_at": "..." } }`。
+
+---
+
+## 4. 共用素材庫索引契約（`_library/`）
+
+- **`_library/sfx/index.tsv`**（Tab 分隔）：
+  ```tsv
+  id	category	file	duration_sec	tags	notes
+  whoosh_01	whoosh	whoosh_01.wav	0.45	轉場,快切	輕快氣流掃過聲
+  ```
+- **`_library/brand/soul_ids.json`**：
+  ```json
+  {
+    "souls": {
+      "lucis_main": { "id": "<higgsfield_soul_uuid>", "note": "本人正面／側面常用形象" }
+    }
+  }
+  ```
+
+---
+
+## 5. 安全閘口與 Exit Code 契約
+
+| 工具／條件 | 行為 | Exit Code |
+|---|---|---:|
+| 任何成片輸出（`talkcut`、`timeline_compiler`、`remotion_adapter`、`storyboard_prep`、`svgreel`）遇到目標檔已存在 | 嚴禁覆蓋，中止並要求換新版本號（寫入採 `.part.*` 原子替換） | `1` |
+| `timeline_compiler.py lint` 偵測到 `ERROR`（缺檔、未中選 generator、負長度） | 中止並列出全部錯誤（僅 `WARN` 則正常通過回 `0`） | `1` |
+| `higgsfield_adapter.py run` 未帶 `--approved` | **安全閘口強制攔截，零扣點** | `2` |
+| `higgsfield_adapter.py run` 該階段既有 `takes` 已達 `max_retries`（且未加 `--force`） | **抽卡上限攔截，零扣點** | `3` |
+| `higgsfield_adapter.py run` 命中相同參數 SHA-256 指紋且檔案存在（且未加 `--force`） | 直接回傳快取檔路徑，**零扣點** | `0` |
+| `archive_project.py` 未加 `--apply` | 嚴格乾跑預覽，不動任何檔案；加 `--apply` 一律使用 macOS `trash`（可復原），嚴格不動 `00_raw/` 與 `00_storyboard/` | `0` |

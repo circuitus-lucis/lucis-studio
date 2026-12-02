@@ -1,0 +1,24 @@
+{
+  "name": "lucis-studio-remotion",
+  "private": true,
+  "version": "0.2.0",
+  "description": "Lucis Studio Remotion 程式化誇張特效、動態字幕與 Master Compositor 引擎",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "remotion studio src/index.ts",
+    "build": "remotion bundle src/index.ts"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.0",
+    "@remotion/transitions": "^4.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "remotion": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "typescript": "^5.7.0"
+  }
+}

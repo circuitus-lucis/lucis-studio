@@ -5,6 +5,36 @@
 
 ---
 
+## [0.2.0] - 2026-12-03
+
+重大架構升級：**從口播剪輯工具進化為「多分鏡／多素材 AI 自動化剪輯 ＋ 多引擎誇張特效中控中心 ＋ 單格紙本手繪分鏡管線」**，完整向下相容 `v0.1.0` 所有分線與 `talkcut` 指令。
+
+### Added
+- **多分鏡／多素材 AI 自動化剪輯核心（`scripts/engines/`）**：
+  - `shot_logger.py`：唯讀掃描 `00_raw/`（含無聲 B-roll、60fps 慢動作、HDR 素材），自動偵測場景切點、產出帶時間碼的聯絡表與增量快取的 `04_edit/media_catalog.json`，並支援多機位音訊互相關對齊（`sync-multicam`）。
+  - `beat_detect.py`：純 Python 標準庫＋FFmpeg 分析配樂 BPM、規則拍點、重拍與瞬態重擊點，產出 `04_edit/beats.json`。
+  - `timeline_compiler.py`：多軌聲畫解耦時間軸引擎（`04_edit/timeline.json`，`V1/V2/V3 + A1/A2/A3/A4`），支援 `from-talkcut` 一鍵升級、`lint` 剪輯文法靜態檢查（黑幀空洞、同景別跳切、HDR 未轉換提醒）、`render --proxy`（540×960 ultrafast 秒出節奏快剪）、J/L-Cut、B-Roll 慢動作、HDR→SDR、轉場、`qa-strip` 跨鏡連續性抽幀，以及 **`export-fcpxml` 專業 NLE 逃生門**（可無縫匯入 DaVinci Resolve / Final Cut Pro）。
+- **單格紙本手繪分鏡管線（`scripts/engines/storyboard_prep.py` ＋ `.claude/skills/storyboard-to-spec/`）**：
+  - 新增與 `00_raw/` 同級的唯讀原稿區 `00_storyboard/`（`.claude/settings.json` 與 `archive_project.py` 同步鎖定保護）。
+  - 自動轉正、去陰影黃光，同時輸出「原色閱讀版 `pNN.png`」與「白底高對比線稿淨化版 `pNN_clean.png`」、總覽表與 `04_edit/storyboard.md` 解讀確認閘口，並支援免費動態分鏡草稿（`animatic`）。
+- **多引擎誇張特效調度（Remotion ＋ Higgsfield CLI ＋ Seam QA）**：
+  - `scripts/remotion/` ＋ `scripts/engines/remotion_adapter.py`：建立固定版本 Remotion 4 專案（內建 `KineticSubtitle` 逐字動態字幕、`CameraFxWrapper` 鏡頭震動／急推／Glitch、`OverlayCard` 3D 數據爆衝卡、`MasterComposition` 全片合成器），安裝官方 Remotion Agent Skills（`.agents/skills/remotion-*`），支援 `resolve-anchors`（依 `words.json` / `beats.json` 對位）、手繪並排 `still` 對比、透明 ProRes 4444 Overlay 與零複製 Range HTTP 串流 Master 合成。
+  - `scripts/engines/higgsfield_adapter.py`：封裝本機 `@higgsfield/cli`（直吃現有年費訂閱點數），提供零扣點 `status` / `models` / `soul-list` / `estimate`（呼叫 `higgsfield generate cost`）、強制 `--approved` 點數安全閘口、SHA-256 參數指紋快取防重跑、`max_retries` 抽卡上限、`Sketch → Keyframe → Video` 兩段式生成、`upload_cache.json` 與 `cost_log.jsonl` 不可變記帳。
+  - `scripts/engines/seam_qa.py`：為所有特效與切出鏡頭產出「入前／入點／出前／出後」四幀接縫自檢條。
+- **旗艦分線與導演 Skills**：
+  - 新增 `_profiles/cinema-9x16/`（多分鏡多素材＋手繪分鏡＋多引擎特效旗艦分線）。
+  - 新增 `.claude/skills/storyboard-to-spec/`、`multi-shot-editor/`、`vfx-director/` 三套標準作業流程技能。
+- **共用資產索引**：建立 `_library/sfx/index.tsv` 與 `_library/brand/soul_ids.json` 結構。
+- **正式系統架構與規格文件（`docs/`）**：新增 `docs/ARCHITECTURE.md`（五層中控架構、雙入口流程、ADR 設計決策與新引擎接入指南）與 `docs/SPEC.md`（完整 Schema 契約與 Exit Code 安全閘口定義）。
+
+### Changed
+- `scripts/talkcut/talkcut.py`：`align` 同步輸出 `04_edit/words.json`；新增 `extract-frame`（無損抽單幀）與 `sfx`（不動視訊軌混入音效）；`animate` 擴充支援 `mode: "cutaway"`（滿版切出保留原人聲）。
+- `scripts/init_project.py`：新增 `--storyboard` 旗標並依分線設定自動建立空的 `00_storyboard/`。
+- `scripts/archive_project.py`：永久保護 `00_storyboard/` 與中選 Takes／規格檔，自動以 `trash` 清理未中選廢片 Takes、聯絡表／分鏡淨化圖／抽幀快取與 Remotion 中繼快取。
+- `CLAUDE.md`、`.claude/settings.json`、`.claude/skills/new-reel-project/SKILL.md`、`.gitignore`：納入 `00_storyboard/` 唯讀保護、Higgsfield 點數預算閘口（Credit Gate）與多分鏡／接縫視覺品管紀律。
+
+---
+
 ## [0.1.0] - 2026-12-02
 
 首次公開發行 **Lucis Studio**（AI Agent 原生的宣告式本地影音剪輯工作台）。

@@ -58,6 +58,7 @@ flowchart LR
 
 | 分線 | 適用情境 | 版型與節奏 | 預設包裝與特色 |
 |---|---|---|---|
+| **`cinema-9x16`** | 多分鏡多素材＋誇張特效旗艦短影 | 9:16 滿版、`04_edit/timeline.json` 多軌聲畫解耦（J/L-Cut・慢動作・卡拍） | 視覺場記（`shot_logger`）＋單格手繪分鏡（`00_storyboard/`＋免費 Animatic）＋ Remotion 動態字幕／3D／Master 合成 ＋ Higgsfield CLI（年費點數閘口）＋ SFX ＋ FCPXML 逃生門 |
 | **`story-9x16`** | 質感限時動態（≤ 60s） | 9:16 滿版（`cover`）、1.0x 原速、溫和切長停頓或一鏡到底 | 上下 8:2 微陰影字幕（`Y=1470`）、直角微陰影圖片資訊卡（右上／左右對稱）、`voice_eq: mild`、無行銷黃字 CTA |
 | **`lifestyle-9x16`** | 生活感口說 Reels（分享／心路／QA） | 9:16 滿版（`cover`）、1.0x 原速 | 下方安全區 8:2 微陰影字幕（`Y=1390` 避開 Reels 底部文案與右側按鈕）、圖片資訊卡 ＋ 9:16 毛玻璃特效字卡 ＋ 配樂閃避人聲 |
 | **`talking-16x9`** | 知識／觀點口播系列（16:9 自拍） | 16:9 置中黑底（`letterbox`, `Y 520–1128`）、1.25x 緊湊切靜音 | 字幕 `Y=1160`、上方純黑區 `#band` HyperFrames 概念動畫 |
@@ -72,15 +73,23 @@ flowchart LR
 
 ```text
 lucis-studio/
-├── CLAUDE.md                        # 工作台憲法、開案／收尾閘口與 Release Note 紀律
+├── CLAUDE.md                        # 工作台憲法、開案／點數／收尾閘口與 Release Note 紀律
 ├── CHANGELOG.md                     # 版本更新紀錄（Keep a Changelog）
+├── docs/
+│   ├── ARCHITECTURE.md              # 系統五層中控架構、雙入口流程與設計決策（ADR）
+│   └── SPEC.md                      # 所有宣告式規格 Schema（timeline.json 等）與安全契約
 ├── .claude/
-│   ├── settings.json                # 禁止 AI 修改 projects/**/00_raw/**
+│   ├── settings.json                # 禁止 AI 修改 00_raw/** 與 00_storyboard/**
 │   └── skills/
 │       ├── new-reel-project/        # 新專案初次訪談閘口（Intake Gate）
+│       ├── storyboard-to-spec/      # 單格紙本手繪分鏡解讀與免費 Animatic SOP
+│       ├── multi-shot-editor/       # 多分鏡多素材視覺場記、多軌剪輯與 FCPXML SOP
+│       ├── vfx-director/            # Remotion + Higgsfield 點數閘口與 Seam QA SOP
 │       ├── talking-head-reel/       # 口播素材 → 成片完整 SOP
 │       └── svg-scene-reel/          # SVG 動畫圖鑑場景錄製 SOP
+├── .agents/skills/remotion-*/       # 官方 Remotion Agent Skills
 ├── _profiles/                       # 多風格分線設定（獨立上下文）
+│   ├── cinema-9x16/                 # 多分鏡多素材＋手繪分鏡＋多引擎特效旗艦
 │   ├── story-9x16/
 │   ├── lifestyle-9x16/
 │   ├── talking-16x9/
@@ -88,9 +97,18 @@ lucis-studio/
 ├── scripts/
 │   ├── init_project.py              # 依分線建立標準化新專案骨架
 │   ├── archive_project.py           # 發布後乾跑預覽、trash 清理冗餘檔並封存至 _archive/
-│   ├── talkcut/talkcut.py           # 口播剪輯核心引擎
+│   ├── engines/                     # 多分鏡與多引擎中控適配器
+│   │   ├── shot_logger.py           # AI 視覺場記聯絡表與多機位音訊對齊
+│   │   ├── storyboard_prep.py       # 單格紙本手繪轉正淨化與免費 Animatic
+│   │   ├── beat_detect.py           # 配樂 BPM、拍點與重拍分析
+│   │   ├── timeline_compiler.py     # 多軌時間軸 lint / Proxy 快剪 / 正式渲染 / FCPXML
+│   │   ├── remotion_adapter.py      # Remotion 錨點、手繪比對、透明層與 Master 合成
+│   │   ├── higgsfield_adapter.py    # Higgsfield CLI 年費點數閘口與兩段式生成
+│   │   └── seam_qa.py               # 特效與跨鏡 4 幀接縫自檢
+│   ├── remotion/                    # Remotion 4 動態字幕、3D 字卡與 Master 合成專案
+│   ├── talkcut/talkcut.py           # 口播剪輯核心引擎（含 words.json / extract-frame / sfx）
 │   ├── svgreel/svgreel.py           # SVG 場景虛擬時鐘逐幀錄製引擎
-│   └── hyperframes/                 # HyperFrames 透明疊加動畫樣板與固定版本 CLI
+│   └── hyperframes/                 # HyperFrames 輕量透明疊加動畫樣板與固定版本 CLI
 ├── _library/                        # （gitignored）Whisper 模型、配樂、字型、SVG 快取
 ├── projects/                        # （gitignored）進行中專案
 └── _archive/                        # （gitignored）已發布封存專案
@@ -125,8 +143,23 @@ python3 -I scripts/archive_project.py projects/2026-12_日常分享限動 --keep
 | `align <專案> <成片名>` | 將校對後的 `字幕稿.txt` 對回原始檔逐字時間，產出 `字幕.srt` 與 `逐句時間軸.md` |
 | `subtitle <專案> <來源> <輸出>` | ImageMagick 繪製透明 `PNG32` 描邊＋微陰影字幕並燒錄（超寬自動中止防切字） |
 | `grid <專案> <成片名> [秒數]` | 抽幀繪製 100px 座標格線與字幕區導線，方便 9:16 擺放資訊卡與字卡 |
-| `animate <專案> <來源> <輸出>` | 依 `動畫表.json` 混排疊加透明 ProRes 4444 動畫與圖片資訊卡（PNG/JPG/WebP） |
+| `animate <專案> <來源> <輸出>` | 依 `動畫表.json` 混排疊加透明 ProRes 4444 動畫、圖片資訊卡與 `mode: "cutaway"` 滿版切出畫面 |
+| `sfx <專案> <來源> <輸出>` | 依音效事件表將 `_library/sfx/` 音效精準混入成片（`-c:v copy` 不重編碼視訊） |
+| `extract-frame <專案> <來源> <秒數>` | 抽取無損單幀 PNG（供 Higgsfield 首尾幀橋接） |
 | `music <專案> <來源> <輸出>` | 自動循環／截斷配樂，支援說話側鏈閃避（ducking）與片尾淡出 |
+
+### 多分鏡・手繪分鏡・多引擎特效中控（`scripts/engines/`）
+> 完整架構設計與 Schema 欄位契約詳見 **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** 與 **[docs/SPEC.md](docs/SPEC.md)**。
+
+| 工具 | 核心子指令與功能 |
+|---|---|
+| `shot_logger.py` | `scan`（唯讀掃描 `00_raw/` 建時間碼聯絡表與 `media_catalog.json`）、`sync-multicam`（多機位音訊偏移對齊）、`summary` |
+| `storyboard_prep.py` | `prep`（單格紙本手繪轉正＋去陰影線稿淨化＋`storyboard.md`）、`animatic`（免費動態分鏡草稿） |
+| `beat_detect.py` | `analyze`（配樂 BPM、拍點、重拍與瞬態能量曲線 → `beats.json`） |
+| `timeline_compiler.py` | `from-talkcut`、`lint`（文法與同景別跳切檢查）、`render [--proxy]`（多軌 J/L-Cut 編譯與秒剪預覽）、`qa-strip`、`export-fcpxml`（匯出 DaVinci / FCP） |
+| `remotion_adapter.py` | `resolve-anchors`、`still`（手繪並排對比）、`render-overlay`（ProRes 4444 透明層）、`render-subtitles`（逐字動態字幕）、`render-master`（全片合成） |
+| `higgsfield_adapter.py` | `status`、`models`、`soul-list`、`estimate`（零扣點官方估價）、`run --approved`（指紋快取＋抽卡上限＋兩段式 Keyframe→Video＋記帳）、`select` |
+| `seam_qa.py` | `check`（針對所有特效與切出鏡頭產出「入前／入點／出前／出後」四幀接縫自檢條） |
 
 ---
 

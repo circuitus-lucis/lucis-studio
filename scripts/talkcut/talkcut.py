@@ -5,10 +5,12 @@
   talkcut.py islands <專案>             依靜音切出說話片段並配上文字 → 04_edit/候選片段.tsv
   talkcut.py table <專案>               候選片段中 keep=1 的列 → 04_edit/剪輯表.csv（對齊到影格）
   talkcut.py render <專案> <vNN_描述>   依剪輯表出片 → 05_exports/vNN_描述.mp4
-  talkcut.py align <專案> <成片名>      成片逐字時間對齊 04_edit/字幕稿.txt → 字幕.srt、逐句時間軸.md
+  talkcut.py align <專案> <成片名>      成片逐字時間對齊 04_edit/字幕稿.txt → 字幕.srt、逐句時間軸.md、words.json
   talkcut.py subtitle <專案> <來源> <輸出>  字幕.srt 燒進來源成片 → 05_exports/<輸出>.mp4
-  talkcut.py animate <專案> <來源> <輸出>   依 04_edit/動畫表.json 疊上透明動畫或圖片資訊卡 → 05_exports/<輸出>.mp4
+  talkcut.py animate <專案> <來源> <輸出>   依 04_edit/動畫表.json 疊上透明動畫／圖片資訊卡或 cutaway B-roll → 05_exports/<輸出>.mp4
+  talkcut.py sfx <專案> <來源> <輸出> [--plan 路徑]  依音效事件表混入 _library/sfx/ 音效（不動視訊軌）→ 05_exports/<輸出>.mp4
   talkcut.py music <專案> <來源> <輸出>     依 edit_config.json 的 music 疊上配樂（支援 ducking）→ 05_exports/<輸出>.mp4
+  talkcut.py extract-frame <專案> <成片或原始檔名> <秒數> [--out 路徑]  抽無損單幀 PNG（供 Higgsfield 首尾幀橋接）
   talkcut.py grid <專案> <成片名> [秒數]    抽幀畫 100px 座標格線與字幕區導線（擺放 9:16 資訊卡用）
   talkcut.py words <專案> <起秒> <迄秒>     印出成片該段的逐字時間（依目前剪輯表）
   talkcut.py verify <專案> <成片名> [--table 剪輯表_vNN.csv]  逐一重新辨識成片接點，報告切到字／殘音與建議剪點
@@ -524,7 +526,42 @@ def cmd_align(p, name):
                        else x + "，" for i, x in enumerate(parts))
         md.append(f"| {pi + 1} | {fmt_mmss(min(ss))} | {fmt_mmss(max(ee))} | {text} |")
     (p / "04_edit" / "逐句時間軸.md").write_text("\n".join(md) + "\n", encoding="utf-8")
-    print(f"字幕 {len(cues)} 則、{len(paras)} 句；字幕稿 {len(cc)} 字中 {matched} 字直接對上逐字稿")
+    # 同步產出 words.json（供 Remotion 動態字幕、SFX 與 timeline.json 的 anchor_word 精準對位）
+    word_items = []
+    idx = 0
+    while idx < len(cc):
+        ci = owner[idx]
+        if cc[idx].isascii() and cc[idx].isalnum():
+            j = idx + 1
+            while j < len(cc) and owner[j] == ci and cc[j].isascii() and cc[j].isalnum():
+                j += 1
+            txt = "".join(cc[idx:j])
+            s_t = pos[idx]
+            e_t = pos[j] if j < len(pos) and owner[j] == ci else min(spans[ci][2], pos[j - 1] + 0.18)
+            idx = j
+        else:
+            txt = cc[idx]
+            s_t = pos[idx]
+            e_t = pos[idx + 1] if idx + 1 < len(pos) and owner[idx + 1] == ci else min(spans[ci][2], s_t + 0.18)
+            idx += 1
+        word_items.append({
+            "word": txt,
+            "start": round(max(0.0, s_t), 3),
+            "end": round(max(s_t + 0.04, e_t), 3),
+            "cue_index": ci,
+        })
+    cue_items = [
+        {"index": ci, "para_index": pi, "start": round(s, 3), "end": round(e, 3), "text": cues[ci][1]}
+        for ci, (pi, s, e) in enumerate(spans)
+    ]
+    words_doc = {
+        "video": f"{name}.mp4",
+        "duration": round(total, 3),
+        "cues": cue_items,
+        "words": word_items,
+    }
+    (p / "04_edit" / "words.json").write_text(json.dumps(words_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"字幕 {len(cues)} 則、{len(paras)} 句；字幕稿 {len(cc)} 字中 {matched} 字直接對上逐字稿（已輸出 字幕.srt、逐句時間軸.md、words.json）")
 
 
 # ---------- verify ----------
@@ -765,6 +802,7 @@ def cmd_animate(p, src_name, out_name):
         if not f.exists():
             sys.exit(f"找不到素材檔 {it['file']}")
         is_img = f.suffix.lower() in IMAGE_EXT
+        mode = it.get("mode", "overlay")
         s = float(it["start"])
         if is_img:
             if "duration" not in it:
@@ -773,18 +811,26 @@ def cmd_animate(p, src_name, out_name):
             inputs += ["-loop", "1", "-framerate", str(o["fps"]), "-t", f"{d:.3f}", "-i", str(f)]
             ops = ["format=rgba"]
             fade = float(it.get("fade", 0.25))
-            x = pos_expr(it.get("x", "center"), "x")
-            y = pos_expr(it.get("y", "center"), "y")
+            x = "0" if mode == "cutaway" else pos_expr(it.get("x", "center"), "x")
+            y = "0" if mode == "cutaway" else pos_expr(it.get("y", "center"), "y")
         else:
             d = float(it.get("duration", duration(f)))
-            inputs += ["-i", str(f)]
+            trim_in = float(it.get("in", 0.0))
+            if trim_in > 0:
+                inputs += ["-ss", f"{trim_in:.3f}", "-t", f"{d:.3f}", "-i", str(f)]
+            elif "duration" in it:
+                inputs += ["-t", f"{d:.3f}", "-i", str(f)]
+            else:
+                inputs += ["-i", str(f)]
             ops = []
             fade = float(it.get("fade", 0))
-            if fade > 0:
+            if fade > 0 or mode == "cutaway":
                 ops.append("format=rgba")
-            x = pos_expr(it.get("x", 0), "x")
-            y = pos_expr(it.get("y", 0), "y")
-        if it.get("width"):
+            x = "0" if mode == "cutaway" else pos_expr(it.get("x", 0), "x")
+            y = "0" if mode == "cutaway" else pos_expr(it.get("y", 0), "y")
+        if mode == "cutaway":
+            ops.append(f"scale={o['width']}:{o['height']}:force_original_aspect_ratio=increase,crop={o['width']}:{o['height']},setsar=1")
+        elif it.get("width"):
             ops.append(f"scale={int(it['width'])}:-1:flags=lanczos")
         if fade > 0:
             fd = min(fade, d / 2)
@@ -793,7 +839,7 @@ def cmd_animate(p, src_name, out_name):
         chain.append(f"[{i}:v]{','.join(ops)}[a{i}]")
         chain.append(f"[{last}][a{i}]overlay={x}:{y}:eof_action=pass:enable='between(t,{s:.3f},{s + d:.3f})'[v{i}]")
         last = f"v{i}"
-        kind = "圖卡" if is_img else "動畫"
+        kind = "切出畫面" if mode == "cutaway" else ("圖卡" if is_img else "動畫")
         print(f"  [{kind}] {s:7.2f}s–{s + d:7.2f}s  ({x},{y})  {it['file']}")
     part = out.with_name(out.stem + ".part.mp4")
     part.unlink(missing_ok=True)
@@ -879,9 +925,107 @@ def cmd_grid(p, name, t=None):
     print(f"座標格線圖（{at:.2f}s / {total:.2f}s）：{out}")
 
 
+# ---------- extract-frame ----------
+def cmd_extract_frame(p, name, t, out_path=None):
+    """從成片（05_exports/<name>.mp4）或原始檔（00_raw/<name>）精準抽取無損單幀 PNG。"""
+    cand = [p / "05_exports" / f"{name}.mp4", p / "05_exports" / name, p / "00_raw" / name, Path(name)]
+    src = next((c for c in cand if c.is_file()), None)
+    if not src:
+        sys.exit(f"找不到影片來源：{name}")
+    total = duration(src)
+    at = min(max(0.0, t), max(0.0, total - 0.02))
+    if out_path:
+        out = Path(out_path)
+        if not out.is_absolute():
+            out = p / out
+    else:
+        out = p / "04_edit" / "frames" / f"{src.stem}_{at:.2f}s.png"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    run(["ffmpeg", "-y", "-v", "error", "-ss", f"{at:.3f}", "-i", str(src), "-frames:v", "1", str(out)])
+    print(f"已抽幀（{at:.2f}s / {total:.2f}s）：{out}")
+
+
+# ---------- sfx ----------
+def load_sfx_index():
+    idx = ROOT / "_library" / "sfx" / "index.tsv"
+    mapping = {}
+    if idx.exists():
+        with idx.open(encoding="utf-8") as fh:
+            for row in csv.DictReader(fh, delimiter="\t"):
+                if row.get("id") and row.get("file"):
+                    mapping[row["id"].strip()] = ROOT / "_library" / "sfx" / row["file"].strip()
+    return mapping
+
+
+def cmd_sfx(p, src_name, out_name, plan_path=None):
+    """依音效事件表（sfx_track.json / timeline.json）把 _library/sfx/ 音效精準混入成片（不動視訊軌）。"""
+    cfg = config(p)
+    o = cfg["output"]
+    src, out = p / "05_exports" / f"{src_name}.mp4", p / "05_exports" / f"{out_name}.mp4"
+    if out.exists():
+        sys.exit(f"{out} 已存在，換新版本號")
+    if plan_path:
+        pf = Path(plan_path) if Path(plan_path).is_absolute() else (p / plan_path)
+    else:
+        pf = next((c for c in (p / "04_edit" / "sfx_track.json", p / "04_edit" / "timeline.json") if c.exists()), None)
+    if not pf or not pf.exists():
+        sys.exit("找不到音效事件表（請建立 04_edit/sfx_track.json 或指定 --plan）")
+
+    doc = json.loads(pf.read_text(encoding="utf-8"))
+    events = doc.get("items") or doc.get("events") or []
+    if not events and "audio_tracks" in doc:
+        for tr in doc["audio_tracks"]:
+            if tr.get("id", "").startswith("A3") or tr.get("type") == "sfx":
+                events.extend(tr.get("clips", []))
+    if not events:
+        sys.exit(f"{pf.name} 沒有音效事件")
+
+    sfx_map = load_sfx_index()
+    peak = 10 ** (o["true_peak_db"] / 20)
+    inputs = ["-i", str(src)]
+    chain = ["[0:a]aresample=48000,aformat=channel_layouts=stereo[a0]"]
+    mix_labels = ["[a0]"]
+
+    for i, ev in enumerate(events, 1):
+        if ev.get("file"):
+            sf = resolve_asset(p, ev["file"])
+        elif ev.get("sfx_id") in sfx_map:
+            sf = sfx_map[ev["sfx_id"]]
+        else:
+            sys.exit(f"找不到音效檔或 sfx_id：{ev}")
+        if not sf.exists():
+            sys.exit(f"音效檔不存在：{sf}")
+        at = max(0.0, float(ev.get("timeline_start", ev.get("at", ev.get("start", 0.0)))))
+        db = float(ev.get("volume_db", ev.get("db", -10.0)))
+        ms = int(round(at * 1000))
+        inputs += ["-i", str(sf)]
+        ops = ["aresample=48000", "aformat=channel_layouts=stereo"]
+        if ev.get("duration"):
+            ops.append(f"atrim=0:{float(ev['duration']):.3f}")
+        ops.append(f"volume={db:.1f}dB")
+        if ev.get("fade_out"):
+            ops.append(f"afade=t=out:d={float(ev['fade_out']):.3f}")
+        ops.append(f"adelay={ms}|{ms}")
+        chain.append(f"[{i}:a]{','.join(ops)}[s{i}]")
+        mix_labels.append(f"[s{i}]")
+        print(f"  [SFX] {at:7.2f}s  {db:+5.1f} dB  {sf.name}")
+
+    chain.append(
+        f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:dropout_transition=0:normalize=0,"
+        f"alimiter=limit={peak:.3f}:level=disabled[aout]"
+    )
+    part = out.with_name(out.stem + ".part.mp4")
+    part.unlink(missing_ok=True)
+    run(["ffmpeg", "-n", "-v", "error", *inputs, "-filter_complex", ";".join(chain),
+         "-map", "0:v", "-map", "[aout]", "-c:v", "copy", "-c:a", o["acodec"], "-b:a", "192k",
+         "-movflags", "+faststart", str(part)])
+    part.rename(out)
+    print(f"完成 {out}（{duration(out):.2f}s，混入 {len(events)} 個 SFX）")
+
+
 def main():
     a = sys.argv[1:]
-    cmds = {"transcribe", "islands", "table", "render", "align", "subtitle", "animate", "music", "grid", "words", "verify"}
+    cmds = {"transcribe", "islands", "table", "render", "align", "subtitle", "animate", "sfx", "music", "extract-frame", "grid", "words", "verify"}
     if len(a) < 2 or a[0] not in cmds:
         sys.exit(__doc__)
     p = project(a[1])
@@ -893,6 +1037,16 @@ def main():
         if len(a) < 3:
             sys.exit("align 需要成片名稱，例如 v07_3分鐘版")
         cmd_align(p, a[2])
+    elif a[0] == "extract-frame":
+        if len(a) < 4:
+            sys.exit("extract-frame 需要來源檔名與秒數，例如 v01_粗剪 12.40 [--out 路徑]")
+        out_p = a[a.index("--out") + 1] if "--out" in a else None
+        cmd_extract_frame(p, a[2], float(a[3]), out_p)
+    elif a[0] == "sfx":
+        if len(a) < 4:
+            sys.exit("sfx 需要來源與輸出名稱，例如 v07_xxx v08_sfx [--plan 路徑]")
+        plan_p = a[a.index("--plan") + 1] if "--plan" in a else None
+        cmd_sfx(p, a[2], a[3], plan_p)
     elif a[0] == "grid":
         if len(a) < 3:
             sys.exit("grid 需要成片名稱，例如 v01_粗剪 [秒數]")

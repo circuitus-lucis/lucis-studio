@@ -40,10 +40,18 @@ def available_profiles():
                 if line.strip().startswith("#"):
                     first = line.lstrip("#").strip()
                     break
+        cfg_exists = (d / "edit_config.json").exists()
+        has_sb = False
+        if cfg_exists:
+            try:
+                has_sb = bool(json.loads((d / "edit_config.json").read_text(encoding="utf-8")).get("storyboard"))
+            except json.JSONDecodeError:
+                has_sb = False
         out[d.name] = {
             "dir": d,
             "summary": first or d.name,
-            "has_video_pipeline": (d / "edit_config.json").exists(),
+            "has_video_pipeline": cfg_exists,
+            "default_storyboard": has_sb,
         }
     return out
 
@@ -68,6 +76,7 @@ def main():
     p.add_argument("--prompt", help="寫入 edit_config.json transcribe.prompt 的本片專有名詞／主題說明")
     p.add_argument("--speed", type=float, help="覆寫 edit_config.json output.speed（例如 1.0、1.25）")
     p.add_argument("--silence-cut", choices=("on", "off"), help="覆寫 edit_config.json silence_cut.enabled")
+    p.add_argument("--storyboard", action="store_true", help="同時建立空的 00_storyboard/（放單格紙本手繪分鏡拍照）")
     p.add_argument("--fill-missing", action="store_true", help="若專案資料夾已存在，只補齊缺少的子資料夾，不覆蓋既有檔案")
     p.add_argument("--dry-run", action="store_true", help="只印出預計建立的架構，不實際寫入")
     p.add_argument("--projects-dir", help="覆寫專案根目錄（預設 projects/，測試用）")
@@ -97,12 +106,15 @@ def main():
     info = profs[a.profile]
     pdir = info["dir"]
     is_video = info["has_video_pipeline"]
+    want_sb = bool(a.storyboard or info.get("default_storyboard"))
 
     subdirs = (
         ["00_raw", "02_graphics", "03_audio", "04_edit", "05_exports", "06_publish"]
         if is_video
         else ["04_edit", "05_exports", "06_publish"]
     )
+    if want_sb:
+        subdirs.insert(1 if is_video else 0, "00_storyboard")
 
     if a.dry_run:
         print(f"[dry-run] 專案：{proj}")
@@ -152,8 +164,12 @@ def main():
         print(f"建立設定檔：{', '.join(created_files)}")
     if is_video:
         print(f"請將原始影片放入：{proj / '00_raw'}")
+        if want_sb:
+            print(f"請將單格手繪分鏡拍照放入：{proj / '00_storyboard'}（建好後 AI 嚴格唯讀）")
         print(f"若有圖片資訊卡放入：{proj / '02_graphics'}")
         print(f"若有配樂檔放入：{proj / '03_audio'}（或共用 _library/music/）")
+    elif want_sb:
+        print(f"請將單格手繪分鏡拍照放入：{proj / '00_storyboard'}（建好後 AI 嚴格唯讀）")
 
 
 if __name__ == "__main__":

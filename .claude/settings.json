@@ -1,7 +1,8 @@
 {
   "permissions": {
     "deny": [
-      "Edit(projects/**/00_raw/**)"
+      "Edit(projects/**/00_raw/**)",
+      "Edit(projects/**/00_storyboard/**)"
     ]
   }
 }

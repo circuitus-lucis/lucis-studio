@@ -1,0 +1,133 @@
+import React from "react";
+import { AbsoluteFill, spring, useCurrentFrame, useVideoConfig } from "remotion";
+
+export interface WordItem {
+  word: string;
+  start: number;
+  end: number;
+  cue_index: number;
+}
+
+export interface CueItem {
+  index: number;
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface KineticSubtitleProps {
+  cues: CueItem[];
+  words: WordItem[];
+  topY?: number;
+  boxWidth?: number;
+  fontSize?: number;
+  accentColor?: string;
+  baseColor?: string;
+  highlightWords?: string[];
+  styleMode?: "pop" | "neon" | "clean";
+}
+
+export const KineticSubtitle: React.FC<KineticSubtitleProps> = ({
+  cues = [],
+  words = [],
+  topY = 1380,
+  boxWidth = 820,
+  fontSize = 56,
+  accentColor = "#FFD84D",
+  baseColor = "#FFFFFF",
+  highlightWords = [],
+  styleMode = "pop",
+}) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const now = frame / fps;
+
+  const activeCue = cues.find((c) => now >= c.start && now <= c.end);
+  if (!activeCue) return null;
+
+  const cueWords = words.filter((w) => w.cue_index === activeCue.index);
+  const cueInFrame = Math.max(0, Math.round((now - activeCue.start) * fps));
+  const enterScale = spring({
+    frame: cueInFrame,
+    fps,
+    config: { damping: 14, stiffness: 260, mass: 0.6 },
+  });
+
+  const hiSet = new Set(highlightWords.map((s) => s.toLowerCase()));
+
+  return (
+    <AbsoluteFill style={{ pointerEvents: "none" }}>
+      <div
+        style={{
+          position: "absolute",
+          top: topY,
+          left: (1080 - boxWidth) / 2,
+          width: boxWidth,
+          display: "flex",
+          flexWrap: "wrap",
+          justifyContent: "center",
+          alignItems: "center",
+          gap: "4px 6px",
+          fontFamily: '"PingFang TC", "Heiti TC", "Noto Sans TC", sans-serif',
+          fontWeight: 800,
+          fontSize,
+          lineHeight: 1.28,
+          transform: `scale(${0.86 + 0.14 * enterScale})`,
+          textAlign: "center",
+        }}
+      >
+        {cueWords.length > 0 ? (
+          cueWords.map((w, i) => {
+            const isActive = now >= w.start && now <= w.end + 0.08;
+            const isPast = now > w.end + 0.08;
+            const isEmphasis = hiSet.has(w.word.toLowerCase());
+            const wordFrame = Math.max(0, Math.round((now - w.start) * fps));
+            const pop =
+              now >= w.start
+                ? spring({
+                    frame: wordFrame,
+                    fps,
+                    config: { damping: 12, stiffness: 320, mass: 0.45 },
+                  })
+                : 0;
+            const scale = isActive
+              ? 1 + (styleMode === "pop" ? 0.18 : 0.08) * pop
+              : 1;
+            const color = isActive || isEmphasis ? accentColor : baseColor;
+            const glow =
+              styleMode === "neon" && (isActive || isEmphasis)
+                ? `0 0 22px ${accentColor}cc, 0 4px 10px rgba(0,0,0,0.85)`
+                : "0 4px 12px rgba(0,0,0,0.85)";
+            return (
+              <span
+                key={`${w.cue_index}-${i}`}
+                style={{
+                  display: "inline-block",
+                  color,
+                  opacity: isPast || isActive ? 1 : 0.72,
+                  transform: `scale(${scale})`,
+                  WebkitTextStroke: "3px #000000",
+                  paintOrder: "stroke fill",
+                  textShadow: glow,
+                }}
+              >
+                {w.word}
+              </span>
+            );
+          })
+        ) : (
+          <span
+            style={{
+              color: baseColor,
+              WebkitTextStroke: "3px #000000",
+              paintOrder: "stroke fill",
+              textShadow: "0 4px 12px rgba(0,0,0,0.85)",
+            }}
+          >
+            {activeCue.text.replace(/\|/g, "\n")}
+          </span>
+        )}
+      </div>
+    </AbsoluteFill>
+  );
+};
