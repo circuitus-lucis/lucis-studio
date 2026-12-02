@@ -2,6 +2,7 @@ import React from "react";
 import { AbsoluteFill, Audio, Img, OffthreadVideo, Sequence, useVideoConfig } from "remotion";
 import { CameraFxWrapper } from "./components/CameraFxWrapper";
 import { KineticSubtitle, CueItem, WordItem } from "./components/KineticSubtitle";
+import { LayoutQAProbe } from "./components/LayoutQAProbe";
 import { OverlayCard, OverlayCardProps } from "./components/OverlayCard";
 
 export interface TimelineClip {
@@ -33,6 +34,7 @@ export interface MasterCompositionProps {
     highlightWords?: string[];
     styleMode?: "pop" | "neon" | "clean";
   };
+  qa?: boolean;
 }
 
 export const MasterComposition: React.FC<MasterCompositionProps> = ({
@@ -40,6 +42,7 @@ export const MasterComposition: React.FC<MasterCompositionProps> = ({
   overlayClips = [],
   audioClips = [],
   subtitles,
+  qa,
 }) => {
   const { fps } = useVideoConfig();
 
@@ -82,7 +85,7 @@ export const MasterComposition: React.FC<MasterCompositionProps> = ({
         return (
           <Sequence key={clip.id} from={from} durationInFrames={dur}>
             {clip.cardProps ? (
-              <OverlayCard {...clip.cardProps} />
+              <OverlayCard {...clip.cardProps} qa={false} />
             ) : clip.url ? (
               clip.isImage ? (
                 <Img src={clip.url} style={{ width: "100%", height: "100%", objectFit: "contain" }} />
@@ -120,8 +123,10 @@ export const MasterComposition: React.FC<MasterCompositionProps> = ({
           accentColor={subtitles.accentColor}
           highlightWords={subtitles.highlightWords}
           styleMode={subtitles.styleMode}
+          qa={false}
         />
       )}
+      <LayoutQAProbe enabled={qa} />
     </AbsoluteFill>
   );
 };

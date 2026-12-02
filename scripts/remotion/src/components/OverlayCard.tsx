@@ -1,5 +1,6 @@
 import React from "react";
 import { AbsoluteFill, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
+import { LayoutQAProbe } from "./LayoutQAProbe";
 
 export interface OverlayCardProps {
   variant?: "stat_burst" | "chapter" | "callout";
@@ -9,6 +10,7 @@ export interface OverlayCardProps {
   subtitle?: string;
   accentColor?: string;
   topY?: number;
+  qa?: boolean;
 }
 
 export const OverlayCard: React.FC<OverlayCardProps> = ({
@@ -19,6 +21,7 @@ export const OverlayCard: React.FC<OverlayCardProps> = ({
   subtitle = "",
   accentColor = "#FFD84D",
   topY = 300,
+  qa,
 }) => {
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
@@ -61,6 +64,7 @@ export const OverlayCard: React.FC<OverlayCardProps> = ({
         }}
       >
         <div
+          data-qa={`overlay-card:${variant}`}
           style={{
             background: "rgba(14, 14, 20, 0.84)",
             border: `3px solid ${accentColor}`,
@@ -129,6 +133,7 @@ export const OverlayCard: React.FC<OverlayCardProps> = ({
           )}
         </div>
       </div>
+      <LayoutQAProbe enabled={qa} />
     </AbsoluteFill>
   );
 };

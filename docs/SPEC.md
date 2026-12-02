@@ -123,6 +123,7 @@
   "rendered_file": "02_graphics/fx_card/renders/fx_card.mov"
 }
 ```
+- **DOM 排版自動探針契約（`layout-qa`）**：所有 Remotion 可讀字卡／字幕元件均須標註 `data-qa="<名稱>"` 並支援選填 `qa?: boolean` 與 `safeArea?: { left, right, top, bottom }`（9:16 預設安全邊界 `left=48, right=48, top=80, bottom=160`）。執行 `remotion_adapter.py layout-qa` 時注入 `{ qa: true }`，偵測 `OUT`（出安全區）、`CLIP`（overflow 裁切）、`SPILL`（子元素溢出）與 `OVERLAP`（非嵌套 `[data-qa]` 互撞），要求 `FAILS 0` 才放行全片渲染。
 
 #### Higgsfield Generator
 ```json
@@ -237,10 +238,10 @@
 
 ## 4. 共用素材庫索引契約（`_library/`）
 
-- **`_library/sfx/index.tsv`**（Tab 分隔）：
+- **`_library/sfx/index.tsv`**（Tab 分隔；後 3 欄為授權溯源欄位，向下相容既有 6 欄格式）：
   ```tsv
-  id	category	file	duration_sec	tags	notes
-  whoosh_01	whoosh	whoosh_01.wav	0.45	轉場,快切	輕快氣流掃過聲
+  id	category	file	duration_sec	tags	notes	source_url	license	author
+  whoosh_01	whoosh	whoosh_01.wav	0.45	轉場,快切	輕快氣流掃過聲	https://freesound.org/...	CC0	author_name
   ```
 - **`_library/brand/soul_ids.json`**：
   ```json
@@ -259,6 +260,10 @@
 |---|---|---:|
 | 任何成片輸出（`talkcut`、`timeline_compiler`、`remotion_adapter`、`storyboard_prep`、`svgreel`）遇到目標檔已存在 | 嚴禁覆蓋，中止並要求換新版本號（寫入採 `.part.*` 原子替換） | `1` |
 | `timeline_compiler.py lint` 偵測到 `ERROR`（缺檔、未中選 generator、負長度） | 中止並列出全部錯誤（僅 `WARN` 則正常通過回 `0`） | `1` |
+| `remotion_adapter.py layout-qa` 偵測到任一 `OUT` / `CLIP` / `SPILL` / `OVERLAP` 或無探針回報 | 中止並印出違規幀號、具體違規項目與截圖路徑（全數通過回 `0`） | `1` |
+| `seam_qa.py exposure --strict` 偵測到過曝、死白、全黑、暗部發灰或對比過平 | 印出各幀亮度分位數與異常項目並中止（未帶 `--strict` 僅列印 `WARN` 回 `0`） | `1` |
+| `seam_qa.py freeze-check` 偵測到超過 `--max-sec`（預設 `3.0s`）之靜止畫面段 | 列出所有異常靜止起訖秒數並中止 | `1` |
+| `seam_qa.py audit-sfx` 偵測到來源檔遺失／靜音，或成片時間窗無音效能量（`< --silence-db`）／爆音（`> -0.1 dBFS`） | 列出違規 SFX cue 與實測 dBFS 並中止 | `1` |
 | `higgsfield_adapter.py run` 未帶 `--approved` | **安全閘口強制攔截，零扣點** | `2` |
 | `higgsfield_adapter.py run` 該階段既有 `takes` 已達 `max_retries`（且未加 `--force`） | **抽卡上限攔截，零扣點** | `3` |
 | `higgsfield_adapter.py run` 命中相同參數 SHA-256 指紋且檔案存在（且未加 `--force`） | 直接回傳快取檔路徑，**零扣點** | `0` |

@@ -12,6 +12,8 @@
       讀取 04_edit/words.json，輸出全片透明 ProRes 4444 誇張動態字幕軌。
   remotion_adapter.py render-master <專案> <vNN_描述> [--timeline 04_edit/timeline.json]
       啟動本機唯讀靜態檔伺服器（支援 Range 串流，不複製 00_raw），由 Remotion MasterComposition 全片合成 MP4。
+  remotion_adapter.py layout-qa <專案> [--gen <id> | --subtitles | --master] [--frames 15,45]
+      啟動 DOM 排版自動探針（OUT 安全區越界／CLIP 裁切／SPILL 溢出／OVERLAP 重疊），強制 0 誤報才放行全片渲染。
 """
 import argparse, http.server, json, mimetypes, os, re, socketserver, subprocess, sys, tempfile, threading
 from pathlib import Path
@@ -495,6 +497,127 @@ def cmd_render_master(a):
     print(f"完成 Remotion Master 成片：{out.relative_to(proj)}（{media_duration(out):.2f}s）")
 
 
+# ---------- layout-qa ----------
+def cmd_layout_qa(a):
+    ensure_remotion_installed()
+    qa_script = REMOTION_DIR / "qa.mjs"
+    if not qa_script.exists():
+        die(f"找不到排版探針腳本：{qa_script}")
+
+    proj = resolve_project(a.project)
+    fps = 30
+    comp = "StatBurst3D"
+    props: dict = {}
+    default_frames: list[int] = []
+    srv = None
+
+    try:
+        if a.gen:
+            _, doc = load_timeline(proj, a.timeline)
+            gen = (doc.get("generators") or {}).get(a.gen)
+            if not gen or gen.get("engine") != "remotion":
+                die(f"找不到 Remotion generator '{a.gen}'")
+            comp = gen.get("composition", "StatBurst3D")
+            fps = int((doc.get("output") or {}).get("fps", 30))
+            dur = float(gen.get("duration", 3.0))
+            props = dict(gen.get("props") or {})
+            props.setdefault("fps", fps)
+            props.setdefault("durationSec", dur)
+            total_f = max(1, round(dur * fps))
+            default_frames = sorted({max(1, round(total_f * 0.55)), max(1, total_f - max(5, round(fps * 0.5)))})
+        elif a.subtitles:
+            wp = proj / "04_edit" / "words.json"
+            if not wp.exists():
+                die(f"找不到 {wp}，請先執行 talkcut align 產生 words.json")
+            wdoc = json.loads(wp.read_text(encoding="utf-8"))
+            cues = wdoc.get("cues", [])
+            comp = "KineticSubtitlesOnly"
+            props = {
+                "cues": cues,
+                "words": wdoc.get("words", []),
+                "durationSec": float(wdoc.get("duration", 10.0)),
+                "fps": fps,
+                "topY": a.top_y,
+                "fontSize": a.font_size,
+            }
+            step = max(1, len(cues) // 8)
+            default_frames = [max(0, round(((c["start"] + c["end"]) / 2) * fps)) for c in cues[::step]] or [15]
+        else:
+            # MasterComposition（同時檢查 OverlayCard 與 KineticSubtitle 是否重疊／出框）
+            _, doc = load_timeline(proj, a.timeline)
+            fps = int((doc.get("output") or {}).get("fps", 30))
+            comp = "MasterComposition"
+            srv, base_url = start_asset_server(proj)
+            overlay_clips = []
+            sample_times = []
+            total = 0.0
+            for tr in doc.get("video_tracks", []):
+                is_ov = tr.get("id", "").startswith("V3") or tr.get("type") == "overlay"
+                for c in tr.get("clips", []):
+                    ts = float(c.get("timeline_start", 0.0))
+                    gid = c.get("generator_ref")
+                    gen = (doc.get("generators") or {}).get(gid) if gid else None
+                    dur = float(c.get("duration", (gen or {}).get("duration", 2.0)))
+                    total = max(total, ts + dur)
+                    if is_ov and gen and gen.get("engine") == "remotion" and gen.get("composition") == "StatBurst3D":
+                        overlay_clips.append({
+                            "id": c.get("id", gid),
+                            "timeline_start": ts,
+                            "duration": dur,
+                            "cardProps": gen.get("props") or {},
+                        })
+                        sample_times.append(ts + dur * 0.55)
+            sub_cfg = doc.get("kinetic_subtitles") or {}
+            wp = proj / "04_edit" / "words.json"
+            subtitles = {"enabled": False, "cues": [], "words": []}
+            if sub_cfg.get("enabled") and wp.exists():
+                wd = json.loads(wp.read_text(encoding="utf-8"))
+                cues = wd.get("cues", [])
+                subtitles = {
+                    "enabled": True,
+                    "cues": cues,
+                    "words": wd.get("words", []),
+                    "topY": sub_cfg.get("top_y", 1380),
+                    "fontSize": sub_cfg.get("font_size", 56),
+                    "accentColor": sub_cfg.get("accent_color", "#FFD84D"),
+                    "highlightWords": sub_cfg.get("highlight_words", []),
+                    "styleMode": sub_cfg.get("style", "pop"),
+                }
+                if cues and not sample_times:
+                    sample_times = [(c["start"] + c["end"]) / 2 for c in cues[:6]]
+                total = max(total, float(wd.get("duration", 0.0)))
+            props = {
+                "fps": fps,
+                "durationSec": max(1.0, round(total, 3)),
+                "videoClips": [],
+                "overlayClips": overlay_clips,
+                "audioClips": [],
+                "subtitles": subtitles,
+            }
+            default_frames = sorted({max(0, round(t * fps)) for t in sample_times}) or [15]
+
+        frames_arg = a.frames if a.frames else ",".join(str(f) for f in default_frames)
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
+            json.dump(props, tf, ensure_ascii=False)
+            props_file = Path(tf.name)
+        try:
+            cmd = ["node", str(qa_script), "--comp", comp, "--props", str(props_file), "--frames", frames_arg]
+            if a.out_dir:
+                cmd += ["--out-dir", str(Path(a.out_dir).resolve())]
+            r = run(cmd, cwd=REMOTION_DIR, check=False)
+            if r.stdout:
+                print(r.stdout.rstrip())
+            if r.stderr:
+                print(r.stderr.rstrip(), file=sys.stderr)
+            if r.returncode != 0:
+                sys.exit(r.returncode)
+        finally:
+            props_file.unlink(missing_ok=True)
+    finally:
+        if srv:
+            srv.shutdown()
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = p.add_subparsers(dest="cmd", required=True)
@@ -533,6 +656,18 @@ def main():
     rm.add_argument("name", help="輸出檔名（不含 .mp4）")
     rm.add_argument("--timeline", help="時間軸路徑")
     rm.set_defaults(fn=cmd_render_master)
+
+    qa = sp.add_parser("layout-qa", help="DOM 排版自動探針（檢查 OUT/CLIP/SPILL/OVERLAP）")
+    qa.add_argument("project")
+    qa.add_argument("--gen", help="檢查指定 Remotion generator")
+    qa.add_argument("--subtitles", action="store_true", help="檢查 KineticSubtitlesOnly 動態字幕")
+    qa.add_argument("--master", action="store_true", help="檢查 MasterComposition（含字卡與字幕重疊）")
+    qa.add_argument("--frames", help="自訂抽檢幀號（逗號分隔，例如 15,45）")
+    qa.add_argument("--top-y", type=int, default=1380, help="字幕檢查用 topY（預設 1380）")
+    qa.add_argument("--font-size", type=int, default=56, help="字幕檢查用 fontSize（預設 56）")
+    qa.add_argument("--out-dir", help="QA 截圖輸出目錄（預設暫存目錄）")
+    qa.add_argument("--timeline", help="時間軸路徑")
+    qa.set_defaults(fn=cmd_layout_qa)
 
     args = p.parse_args()
     args.fn(args)

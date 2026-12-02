@@ -41,12 +41,12 @@ flowchart TB
         G1["Intake Gate（new-reel-project + init_project.py）"]
         G2["Storyboard & Paper-Edit Gate（storyboard.md / 文字稿 / Proxy）"]
         G3["Grammar & Cost Gate（timeline_compiler lint / higgsfield estimate + --approved）"]
-        G4["Visual & Audio QA Gate（talkcut verify / qa-strip / seam_qa）"]
+        G4["Visual & Audio QA Gate（talkcut verify / face-safe / layout-qa / seam_qa）"]
     end
 
     subgraph L5["Layer 5: 多引擎編譯、渲染與封存（scripts/engines/ & scripts/）"]
         E1["timeline_compiler.py<br/>FFmpeg Proxy 秒剪・多軌正式渲染・FCPXML 匯出"]
-        E2["remotion_adapter.py + scripts/remotion/<br/>錨點解析・手繪對比 Still・ProRes 4444 Overlay・Master 合成"]
+        E2["remotion_adapter.py + scripts/remotion/<br/>錨點解析・手繪對比 Still・DOM 排版探針・ProRes 4444・Master 合成"]
         E3["higgsfield_adapter.py<br/>@higgsfield/cli・上傳快取・兩段式生成・cost_log.jsonl"]
         E4["talkcut.py / svgreel.py / hyperframes / archive_project.py"]
     end
@@ -77,8 +77,8 @@ flowchart TB
 
 ### ADR-01：所有核心腳本採 `python3 -I` ＋ 純標準庫（無第三方 Python 套件）
 - **背景**：系統環境 Python 隨 Homebrew 升級（如 Python 3.14），若依賴全域 pip 套件極易壞掉或與不同 Agent shell 環境衝突。
-- **決策**：`scripts/` 與 `scripts/engines/` 下所有 Python 腳本均以標準庫＋系統二進位檔（`ffmpeg`、`ffprobe`、`magick`、`whisper-cli`、`higgsfield`、`trash`）實作，並明確以 `python3 -I`（隔離模式）呼叫。
-- **影響**：跨機器與跨 Agent（Claude Code / Antigravity / Codex）零環境配置成本；缺點是較重的數值演算法（如 `beat_detect.py` 與 `sync-multicam`）須自行以 `array`/`math` 實作精簡版。
+- **決策**：`scripts/` 與 `scripts/engines/` 下所有 Python 腳本均以標準庫＋系統二進位檔（`ffmpeg`、`ffprobe`、`magick`、`whisper-cli`、`higgsfield`、`trash` 與 macOS 原生 `swift` Apple Vision）實作，並明確以 `python3 -I`（隔離模式）呼叫。
+- **影響**：跨機器與跨 Agent（Claude Code / Antigravity / Codex）零環境配置成本；缺點是較重的數值演算法（如 `beat_detect.py`、`sync-multicam` 與 `seam_qa.py` 曝光／音訊統計）須自行以 `array`/`math` 實作精簡版。
 
 ### ADR-02：Higgsfield 採 `@higgsfield/cli`（吃現有年費點數），不串獨立付費 API
 - **背景**：Higgsfield 獨立 API 採另外儲值的美金計費，與網頁版年費訂閱點數不相通；但官方 CLI（`higgsfield 1.2+`）透過 `higgsfield auth login` 直接使用現有年費訂閱點數，並原生提供 `account status`、`generate cost`、`upload create` 與 `--json`。
@@ -87,7 +87,7 @@ flowchart TB
 ### ADR-03：Remotion 採官方 Agent Skills ＋ 內建本機 Range HTTP 伺服器
 - **背景**：Remotion 官方已棄用舊版託管 `@remotion/mcp`，改以 Agent Skills（`remotion-dev/skills`）＋ Studio WebMCP 提供代理能力；同時 Remotion 渲染 `<OffthreadVideo>` 需要可隨機定位的 HTTP 來源。
 - **決策**：
-  1. 將官方 Remotion Skills 收斂於 `docs/vendor-skills/remotion/`（透過 `SKILL.md` 路由表按需讀取），**移出頂層自動發現區**，避免 14 個細碎 Skill 在與 Remotion 無關的日常對話中也常駐佔用系統提示詞。
+  1. 將外部開源知識庫收斂於 `docs/vendor-skills/`（包含 `remotion/` 官方 Remotion Skills 與 `video-shotcraft/` Apache-2.0 124 張鏡頭配方索引及動效判例庫，由 `vfx-director` 按需讀取），**嚴禁展開至頂層自動發現區**，避免日常對話啟動上下文膨脹。
   2. `remotion_adapter.py render-master` 在執行期間於 `127.0.0.1:0` 啟動一次性唯讀執行緒 HTTP 伺服器（完整支援 `Accept-Ranges` / `206 Partial Content`），直接對應專案目錄與 `_library/`，**零複製串流原始 4K 影片，嚴格維持 `00_raw/` 唯讀且不佔雙倍硬碟空間**。
 
 ### ADR-04：單格紙本手繪分鏡採「原色版＋Divide-Blur 淨化版」雙軌輸出

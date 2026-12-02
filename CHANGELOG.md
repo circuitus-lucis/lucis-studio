@@ -8,6 +8,13 @@
 ## [Unreleased]
 
 ### Added
+- **Remotion DOM 自動排版探針（`LayoutQAProbe` + `qa.mjs` + `remotion_adapter.py layout-qa`）**：在渲染前自動偵測 `[data-qa]` 元素的安全區越界（`OUT`）、容器裁切（`CLIP`）、子文字溢出（`SPILL`）與字卡／字幕互撞（`OVERLAP`），要求 `FAILS 0` 才放行全片合成。
+- **全自動數值視覺與音訊品管（`scripts/engines/seam_qa.py` 升級，純標準庫遵守 ADR-01）**：
+  - `exposure`（並整合進 `check`）：純 Python 標準庫＋`ffprobe`/`ffmpeg` 自動計算亮度分位數、高光過曝比例、暗部發灰與對比／彩度。
+  - `freeze-check`：以 FFmpeg `freezedetect` 自動抓出超過門檻秒數的異常卡幀或轉場黑洞。
+  - `audit-sfx`：核對每個 SFX cue 來源檔有效且在成片對應時間窗確實有音訊能量、無爆音。
+- **macOS 原生人臉安全區偵測（`talkcut.py grid` / `face-safe`）**：以 Apple Vision（`VNDetectFaceRectanglesRequest`，零外部依賴與模型）自動標出人臉安全避讓框，並支援多幀抽樣計算人臉移動聯集與推薦擺卡區域。
+- **按需鏡頭配方與動效判例庫（`docs/vendor-skills/video-shotcraft/`，啟動成本 0 bytes）**：收斂 Apache-2.0 124 張鏡頭配方分類索引與 MIT/Apache-2.0 動效實戰避坑準則，由 `vfx-director` 按需查閱；同步於 `_library/sfx/index.tsv` 補上 `source_url / license / author` 授權溯源欄位。
 - **開源成長與吸收機制（Repo Scout Harness）**：
   - `.claude/skills/repo-scout/SKILL.md`：收到外部 GitHub 開源連結或新模型時的 5 步體檢協議（重疊／缺口分析、授權與安全審查、四級取用策略 `Lv.0`–`Lv.3`）。
   - `docs/CAPABILITIES.tsv`：全 Studio 單行能力總表，讓 AI 以 O(1) 成本掌握所有工具與適配器。

@@ -11,7 +11,8 @@
   talkcut.py sfx <專案> <來源> <輸出> [--plan 路徑]  依音效事件表混入 _library/sfx/ 音效（不動視訊軌）→ 05_exports/<輸出>.mp4
   talkcut.py music <專案> <來源> <輸出>     依 edit_config.json 的 music 疊上配樂（支援 ducking）→ 05_exports/<輸出>.mp4
   talkcut.py extract-frame <專案> <成片或原始檔名> <秒數> [--out 路徑]  抽無損單幀 PNG（供 Higgsfield 首尾幀橋接）
-  talkcut.py grid <專案> <成片名> [秒數]    抽幀畫 100px 座標格線與字幕區導線（擺放 9:16 資訊卡用）
+  talkcut.py grid <專案> <成片名> [秒數]    抽幀畫 100px 座標格線、字幕區與 Apple Vision 人臉避讓框（擺放資訊卡用）
+  talkcut.py face-safe <專案> <成片名> [--samples 5]  多幀掃描人臉移動聯集並輸出安全擺卡區域座標
   talkcut.py words <專案> <起秒> <迄秒>     印出成片該段的逐字時間（依目前剪輯表）
   talkcut.py verify <專案> <成片名> [--table 剪輯表_vNN.csv]  逐一重新辨識成片接點，報告切到字／殘音與建議剪點
 
@@ -894,9 +895,95 @@ def cmd_music(p, src_name, out_name):
     print(f"完成 {out}（{duration(out):.2f}s，配樂 {bgm.name}，{vol:+.1f} dB，duck={'開' if duck else '關'}）")
 
 
+# ---------- Apple Vision face detection (macOS native, zero-dep) ----------
+_VISION_FACE_SWIFT = r"""
+import Foundation
+import Vision
+import ImageIO
+
+guard CommandLine.arguments.count >= 2 else { exit(2) }
+let url = URL(fileURLWithPath: CommandLine.arguments[1])
+guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+      let cgImg = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
+    print("[]")
+    exit(0)
+}
+let req = VNDetectFaceRectanglesRequest()
+let handler = VNImageRequestHandler(cgImage: cgImg, options: [:])
+do {
+    try handler.perform([req])
+    let boxes = (req.results ?? []).map { obs -> [String: Double] in
+        let b = obs.boundingBox
+        return ["x": Double(b.origin.x), "y": Double(b.origin.y),
+                "w": Double(b.size.width), "h": Double(b.size.height)]
+    }
+    let data = try JSONSerialization.data(withJSONObject: boxes)
+    print(String(data: data, encoding: .utf8) ?? "[]")
+} catch {
+    print("[]")
+}
+"""
+
+
+def detect_faces_vision(img_path: Path, width: int, height: int, pad_ratio: float = 0.22) -> list[dict]:
+    """使用 macOS 原生 Apple Vision（零外部模型、零授權風險）偵測人臉並換算成像素座標與安全避讓框。"""
+    if sys.platform != "darwin":
+        return []
+    r = subprocess.run(
+        ["swift", "-", str(img_path)],
+        input=_VISION_FACE_SWIFT,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if r.returncode != 0 or not r.stdout.strip():
+        return []
+    try:
+        raw_boxes = json.loads(r.stdout.strip().splitlines()[-1])
+    except Exception:
+        return []
+    faces = []
+    for b in raw_boxes:
+        x1 = int(round(b["x"] * width))
+        w = int(round(b["w"] * width))
+        # Vision 原點在左下角，換算為影像左上角座標
+        y2 = int(round((1.0 - b["y"]) * height))
+        h = int(round(b["h"] * height))
+        y1 = max(0, y2 - h)
+        x2 = min(width, x1 + w)
+        px = int(round(w * pad_ratio))
+        py_top = int(round(h * (pad_ratio + 0.18)))  # 上緣多留額頭與頭髮
+        py_bot = int(round(h * pad_ratio))
+        faces.append({
+            "x1": max(0, x1), "y1": y1, "x2": x2, "y2": min(height, y2),
+            "pad_x1": max(0, x1 - px), "pad_y1": max(0, y1 - py_top),
+            "pad_x2": min(width, x2 + px), "pad_y2": min(height, y2 + py_bot),
+        })
+    return faces
+
+
+def _summarize_safe_zones(faces: list[dict], width: int, height: int, sub_top: int) -> list[str]:
+    if not faces:
+        return [f"未偵測到人臉（自由區：X=48–{width - 48}，Y=80–{max(80, sub_top - 24)}）"]
+    ux1 = min(f["pad_x1"] for f in faces)
+    uy1 = min(f["pad_y1"] for f in faces)
+    ux2 = max(f["pad_x2"] for f in faces)
+    uy2 = max(f["pad_y2"] for f in faces)
+    lines = [f"人臉安全避讓聯集：X={ux1}–{ux2}, Y={uy1}–{uy2}"]
+    if uy1 - 80 >= 140:
+        lines.append(f"  • 上方安全區：X=48–{width - 48}, Y=80–{uy1 - 12}（高 {uy1 - 92}px）")
+    if ux1 - 48 >= 220:
+        lines.append(f"  • 左側安全區：X=48–{ux1 - 12}, Y=80–{sub_top - 24}（寬 {ux1 - 60}px）")
+    if (width - 48) - ux2 >= 220:
+        lines.append(f"  • 右側安全區：X={ux2 + 12}–{width - 48}, Y=80–{sub_top - 24}（寬 {width - 60 - ux2}px）")
+    if (sub_top - 24) - uy2 >= 140:
+        lines.append(f"  • 胸前（字幕上方）安全區：X=48–{width - 48}, Y={uy2 + 12}–{sub_top - 24}（高 {sub_top - 36 - uy2}px）")
+    return lines
+
+
 # ---------- grid ----------
 def cmd_grid(p, name, t=None):
-    """抽一幀並畫上 100px 座標格線與字幕框位置，方便在 9:16 畫面上為圖片資訊卡／特效字卡找不擋臉的座標。"""
+    """抽一幀並畫上 100px 座標格線、字幕框與 Apple Vision 人臉避讓框，方便精準擺放不擋臉的資訊卡。"""
     cfg = config(p)
     o, st = cfg["output"], cfg["subtitle"]
     video = p / "05_exports" / f"{name}.mp4"
@@ -908,6 +995,7 @@ def cmd_grid(p, name, t=None):
     W, H = o["width"], o["height"]
     lh = round(st["size_px"] * st["line_height"])
     sub_b = st["top_y"] + lh * 2 + st["stroke_px"] * 4
+    faces = detect_faces_vision(raw, W, H)
     draw = ["-font", st["font"]]
     for x in range(100, W, 100):
         c = "rgba(255,40,90,0.85)" if x % 500 == 0 else "rgba(255,40,90,0.4)"
@@ -917,12 +1005,46 @@ def cmd_grid(p, name, t=None):
         c = "rgba(0,200,255,0.85)" if y % 500 == 0 else "rgba(0,200,255,0.4)"
         draw += ["-stroke", c, "-strokewidth", "2" if y % 500 == 0 else "1", "-draw", f"line 0,{y} {W},{y}",
                  "-stroke", "none", "-fill", "#00d4ff", "-pointsize", "24", "-annotate", f"+6+{y - 6}", str(y)]
+    for f in faces:
+        draw += ["-fill", "rgba(255,79,216,0.16)", "-stroke", "#ff4fd8", "-strokewidth", "3",
+                 "-draw", f"rectangle {f['pad_x1']},{f['pad_y1']} {f['pad_x2']},{f['pad_y2']}",
+                 "-stroke", "none", "-fill", "#ff4fd8", "-pointsize", "24",
+                 "-annotate", f"+{f['pad_x1'] + 8}+{max(28, f['pad_y1'] - 8)}",
+                 f"FACE AVOID ({f['pad_x1']}-{f['pad_x2']}, Y={f['pad_y1']}-{f['pad_y2']})"]
     draw += ["-fill", "rgba(255,216,77,0.18)", "-stroke", "#ffd84d", "-strokewidth", "3",
              "-draw", f"rectangle {st['box_left']},{st['top_y']} {st['box_right']},{sub_b}",
              "-stroke", "none", "-fill", "#ffd84d", "-pointsize", "26",
              "-annotate", f"+{st['box_left'] + 8}+{st['top_y'] - 8}", f"SUBTITLE ({st['box_left']}-{st['box_right']}, Y={st['top_y']})"]
     run(["magick", str(raw), *draw, str(out)])
     print(f"座標格線圖（{at:.2f}s / {total:.2f}s）：{out}")
+    for line in _summarize_safe_zones(faces, W, H, st["top_y"]):
+        print(line)
+
+
+# ---------- face-safe ----------
+def cmd_face_safe(p, name, samples: int = 5):
+    """對成片多點抽幀並用 Apple Vision 計算人臉活動聯集，輸出精準的不遮臉擺卡安全區。"""
+    cfg = config(p)
+    o, st = cfg["output"], cfg["subtitle"]
+    video = p / "05_exports" / f"{name}.mp4"
+    if not video.exists():
+        sys.exit(f"找不到成片：{video}")
+    total = duration(video)
+    W, H = o["width"], o["height"]
+    n = max(1, samples)
+    all_faces = []
+    with tempfile.TemporaryDirectory(prefix="talkcut-face-") as tmp:
+        for i in range(n):
+            t = total * (i + 0.5) / n
+            f = Path(tmp) / f"f{i:02d}.png"
+            run(["ffmpeg", "-y", "-v", "error", "-ss", f"{t:.2f}", "-i", str(video), "-frames:v", "1", str(f)])
+            detected = detect_faces_vision(f, W, H)
+            all_faces.extend(detected)
+            tag = f"{len(detected)} 臉" if detected else "無臉"
+            print(f"  @{t:6.2f}s  {tag}" + (f"  avoid=({detected[0]['pad_x1']}-{detected[0]['pad_x2']}, Y={detected[0]['pad_y1']}-{detected[0]['pad_y2']})" if detected else ""))
+    print(f"多幀人臉安全區分析（共抽 {n} 幀，總長 {total:.2f}s）：")
+    for line in _summarize_safe_zones(all_faces, W, H, st["top_y"]):
+        print(line)
 
 
 # ---------- extract-frame ----------
@@ -1025,7 +1147,7 @@ def cmd_sfx(p, src_name, out_name, plan_path=None):
 
 def main():
     a = sys.argv[1:]
-    cmds = {"transcribe", "islands", "table", "render", "align", "subtitle", "animate", "sfx", "music", "extract-frame", "grid", "words", "verify"}
+    cmds = {"transcribe", "islands", "table", "render", "align", "subtitle", "animate", "sfx", "music", "extract-frame", "grid", "face-safe", "words", "verify"}
     if len(a) < 2 or a[0] not in cmds:
         sys.exit(__doc__)
     p = project(a[1])
@@ -1051,6 +1173,11 @@ def main():
         if len(a) < 3:
             sys.exit("grid 需要成片名稱，例如 v01_粗剪 [秒數]")
         cmd_grid(p, a[2], float(a[3]) if len(a) >= 4 else None)
+    elif a[0] == "face-safe":
+        if len(a) < 3:
+            sys.exit("face-safe 需要成片名稱，例如 v01_粗剪 [--samples 5]")
+        n_samp = int(a[a.index("--samples") + 1]) if "--samples" in a else 5
+        cmd_face_safe(p, a[2], n_samp)
     elif a[0] == "verify":
         if len(a) < 3:
             sys.exit("verify 需要成片名稱，例如 v27_190版_13刀")

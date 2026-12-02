@@ -1,5 +1,6 @@
 import React from "react";
 import { AbsoluteFill, spring, useCurrentFrame, useVideoConfig } from "remotion";
+import { LayoutQAProbe } from "./LayoutQAProbe";
 
 export interface WordItem {
   word: string;
@@ -25,6 +26,7 @@ export interface KineticSubtitleProps {
   baseColor?: string;
   highlightWords?: string[];
   styleMode?: "pop" | "neon" | "clean";
+  qa?: boolean;
 }
 
 export const KineticSubtitle: React.FC<KineticSubtitleProps> = ({
@@ -37,13 +39,14 @@ export const KineticSubtitle: React.FC<KineticSubtitleProps> = ({
   baseColor = "#FFFFFF",
   highlightWords = [],
   styleMode = "pop",
+  qa,
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const now = frame / fps;
 
   const activeCue = cues.find((c) => now >= c.start && now <= c.end);
-  if (!activeCue) return null;
+  if (!activeCue) return <LayoutQAProbe enabled={qa} />;
 
   const cueWords = words.filter((w) => w.cue_index === activeCue.index);
   const cueInFrame = Math.max(0, Math.round((now - activeCue.start) * fps));
@@ -58,11 +61,14 @@ export const KineticSubtitle: React.FC<KineticSubtitleProps> = ({
   return (
     <AbsoluteFill style={{ pointerEvents: "none" }}>
       <div
+        data-qa="kinetic-subtitle"
         style={{
           position: "absolute",
           top: topY,
           left: (1080 - boxWidth) / 2,
           width: boxWidth,
+          padding: "10px 16px",
+          boxSizing: "border-box",
           display: "flex",
           flexWrap: "wrap",
           justifyContent: "center",
@@ -128,6 +134,7 @@ export const KineticSubtitle: React.FC<KineticSubtitleProps> = ({
           </span>
         )}
       </div>
+      <LayoutQAProbe enabled={qa} />
     </AbsoluteFill>
   );
 };
