@@ -12,7 +12,7 @@ description: 全新專案的標準開案流程（初次訪談 → 選擇專案�
 
 ## 初次訪談必確認 4 件事
 1. **專案類型（分線 `_profiles/`）**：
-   - `cinema-9x16`：多分鏡／多素材＋手繪分鏡＋多引擎特效旗艦（Remotion 動態字幕／3D／轉場＋Higgsfield 寫實 VFX＋SFX＋J/L-Cut）
+   - `cinema-9x16`：多分鏡／多素材＋手繪分鏡＋多引擎特效旗艦（Remotion 動態字幕／轉場＋Blender 免費物理 3D＋Higgsfield 寫實 VFX＋SFX＋J/L-Cut）
    - `story-9x16`：9:16 質感限時動態（≤ 60s、1.0x 原速、上下 8:2 微陰影字幕、圖片資訊卡）
    - `lifestyle-9x16`：9:16 生活感口說 Reels（經驗分享／心路歷程／QA、1.0x 原速、8:2 字幕、圖卡＋特效字卡＋配樂）
    - `talking-16x9`：16:9 橫拍口播黑底系列（1.25x 緊湊、上方黑區概念動畫）
@@ -24,7 +24,7 @@ description: 全新專案的標準開案流程（初次訪談 → 選擇專案�
    - 目標長度與上限、節奏偏好（例如 1.0x 原速／1.25x 緊湊／對拍快剪）；
    - **是否會提供單格紙本手繪分鏡拍照**（若會，開案加 `--storyboard` 預建唯讀的 `00_storyboard/`，`cinema-9x16` 預設已開啟）。
 4. **包裝需求與關鍵詞**：
-   - 需要哪些包裝（靜態字幕／Remotion 動態字幕／圖片資訊卡／Remotion 3D 特效／Higgsfield 寫實 VFX／SFX／配樂）；
+   - 需要哪些包裝（靜態字幕／Remotion 動態字幕／圖片資訊卡／Remotion 動效／Blender 免費 3D 棚拍與透明立體字卡／Higgsfield 寫實 VFX／SFX／配樂）；
    - 片中會出現的人名、專有名詞或領域術語（直接寫入 `edit_config.json` 的 `transcribe.prompt`）。
 
 ## 確認後的標準建案動作

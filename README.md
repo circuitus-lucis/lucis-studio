@@ -58,7 +58,7 @@ flowchart LR
 
 | 分線 | 適用情境 | 版型與節奏 | 預設包裝與特色 |
 |---|---|---|---|
-| **`cinema-9x16`** | 多分鏡多素材＋誇張特效旗艦短影 | 9:16 滿版、`04_edit/timeline.json` 多軌聲畫解耦（J/L-Cut・慢動作・卡拍） | 視覺場記（`shot_logger`）＋單格手繪分鏡（`00_storyboard/`＋免費 Animatic）＋ Remotion 動態字幕／3D／Master 合成 ＋ Higgsfield CLI（年費點數閘口）＋ SFX ＋ FCPXML 逃生門 |
+| **`cinema-9x16`** | 多分鏡多素材＋誇張特效旗艦短影 | 9:16 滿版、`04_edit/timeline.json` 多軌聲畫解耦（J/L-Cut・慢動作・卡拍） | 視覺場記（`shot_logger`）＋單格手繪分鏡（`00_storyboard/`＋免費 Animatic）＋ Remotion 動態字幕／Master 合成 ＋ Blender 免費物理 3D ＋ Higgsfield CLI（年費點數閘口）＋ SFX ＋ FCPXML 逃生門 |
 | **`story-9x16`** | 質感限時動態（≤ 60s） | 9:16 滿版（`cover`）、1.0x 原速、溫和切長停頓或一鏡到底 | 上下 8:2 微陰影字幕（`Y=1470`）、直角微陰影圖片資訊卡（右上／左右對稱）、`voice_eq: mild`、無行銷黃字 CTA |
 | **`lifestyle-9x16`** | 生活感口說 Reels（分享／心路／QA） | 9:16 滿版（`cover`）、1.0x 原速 | 下方安全區 8:2 微陰影字幕（`Y=1390` 避開 Reels 底部文案與右側按鈕）、圖片資訊卡 ＋ 9:16 毛玻璃特效字卡 ＋ 配樂閃避人聲 |
 | **`talking-16x9`** | 知識／觀點口播系列（16:9 自拍） | 16:9 置中黑底（`letterbox`, `Y 520–1128`）、1.25x 緊湊切靜音 | 字幕 `Y=1160`、上方純黑區 `#band` HyperFrames 概念動畫 |
@@ -80,7 +80,7 @@ lucis-studio/
 │   ├── SPEC.md                      # 所有宣告式規格 Schema（timeline.json 等）與安全契約
 │   ├── CAPABILITIES.tsv             # 全 Studio 單行能力總表（O(1) 查詢入口）
 │   ├── RADAR.md                     # 開源工具與新模型技術雷達帳本
-│   └── vendor-skills/               # 外部套件按需知識庫（remotion / video-shotcraft，啟動成本 0 bytes）
+│   └── vendor-skills/               # 外部套件按需知識庫（remotion / video-shotcraft / blender，啟動成本 0 bytes）
 ├── .claude/
 │   ├── settings.json                # 禁止 AI 修改 00_raw/** 與 00_storyboard/**
 │   └── skills/
@@ -107,8 +107,10 @@ lucis-studio/
 │   │   ├── beat_detect.py           # 配樂 BPM、拍點與重拍分析
 │   │   ├── timeline_compiler.py     # 多軌時間軸 lint / Proxy 快剪 / 正式渲染 / FCPXML
 │   │   ├── remotion_adapter.py      # Remotion 錨點、手繪比對、透明層與 Master 合成
+│   │   ├── blender_adapter.py       # Blender Headless 3D（Metal GPU 鎖、快取與 MP4/ProRes 4444）
 │   │   ├── higgsfield_adapter.py    # Higgsfield CLI 年費點數閘口與兩段式生成
 │   │   └── seam_qa.py               # 特效與跨鏡 4 幀接縫自檢
+│   ├── blender/                     # Blender 4.x/5.x 共用 3D 場景與棚拍工具庫（lucis_blender.py）
 │   ├── remotion/                    # Remotion 4 動態字幕、3D 字卡與 Master 合成專案
 │   ├── talkcut/talkcut.py           # 口播剪輯核心引擎（含 words.json / extract-frame / sfx）
 │   ├── svgreel/svgreel.py           # SVG 場景虛擬時鐘逐幀錄製引擎
@@ -163,6 +165,7 @@ python3 -I scripts/archive_project.py projects/2026-12_日常分享限動 --keep
 | `beat_detect.py` | `analyze`（配樂 BPM、拍點、重拍與瞬態能量曲線 → `beats.json`） |
 | `timeline_compiler.py` | `from-talkcut`、`lint`（文法與同景別跳切檢查）、`render [--proxy]`（多軌 J/L-Cut 編譯與秒剪預覽）、`qa-strip`、`export-fcpxml`（匯出 DaVinci / FCP） |
 | `remotion_adapter.py` | `resolve-anchors`、`still`（手繪並排對比）、`layout-qa`（DOM 排版自動探針）、`render-overlay`（ProRes 4444 透明層）、`render-subtitles`（逐字動態字幕）、`render-master`（全片合成） |
+| `blender_adapter.py` | `status`、`init-scene`（3D 場景範本）、`still`（低解析預覽＋手繪並排對比＋曝光自檢）、`render`（全域 GPU 鎖＋SHA-256 快取＋MP4／ProRes 4444 透明層）、`select` |
 | `higgsfield_adapter.py` | `status`、`models`、`soul-list`、`estimate`（零扣點官方估價）、`run --approved`（指紋快取＋抽卡上限＋兩段式 Keyframe→Video＋記帳）、`select` |
 | `seam_qa.py` | `check`（四幀接縫圖＋數值曝光檢測）、`exposure`（過曝／發灰／對比量測）、`freeze-check`（異常卡幀／黑洞偵測）、`audit-sfx`（SFX 來源與成片能量稽核） |
 
@@ -174,7 +177,8 @@ python3 -I scripts/archive_project.py projects/2026-12_日常分享限動 --keep
 - **FFmpeg / FFprobe**：`brew install ffmpeg`
 - **whisper.cpp**：`brew install whisper-cpp`，並下載 `ggml-large-v3-turbo.bin` 至 `_library/whisper-models/`
 - **ImageMagick 7**：`brew install imagemagick`
-- **Node.js ≥ 22**：使用 HyperFrames 疊加動畫時於 `scripts/hyperframes/` 執行 `npm install`
+- **Node.js ≥ 22**：使用 Remotion / HyperFrames 動畫時於對應目錄執行 `npm install`
+- **Blender 4.2+ / 5.x（選用）**：使用 `blender_adapter.py` 免費 3D 物理光影算圖時安裝至 `/Applications/Blender.app`（自動啟用 Apple Silicon Metal GPU）
 - **GitHub CLI (`gh`)** 與 headless browser（僅使用 `svgreel.py` 時需要）
 - **macOS `trash`**（內建 `/usr/bin/trash`，所有清理皆移至垃圾桶而非不可逆 `rm`）
 

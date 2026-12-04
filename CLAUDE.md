@@ -17,7 +17,7 @@ AI Agent 原生的宣告式本地影音剪輯工作台（IG Reels、Stories、Sh
 ## 工作台原則
 - `projects/` 只放進行中的專案，資料夾命名 `YYYY-MM_主題`。
 - **多風格分線（`_profiles/`）**：不同拍攝比例與視覺風格各自獨立，避免上下文互染。可用分線（`init_project.py --list` 查看）：
-  - `cinema-9x16`：多分鏡多素材＋單格紙本手繪分鏡＋多引擎誇張特效旗艦（`timeline.json` 多軌 J/L-Cut、Remotion 動態字幕／3D／Master 合成、Higgsfield 寫實 VFX、SFX、FCPXML 逃生門）。
+  - `cinema-9x16`：多分鏡多素材＋單格紙本手繪分鏡＋多引擎誇張特效旗艦（`timeline.json` 多軌 J/L-Cut、Remotion 動態字幕／Master 合成、Blender 免費 3D、Higgsfield 寫實 VFX、SFX、FCPXML 逃生門）。
   - `talking-16x9`：16:9 橫拍自拍口播、黑底置中、1.25x 緊湊節奏、上方黑區概念動畫。
   - `story-9x16`：9:16 一鏡到底質感限時動態（≤ 60s）、1.0x 原速自然口說、上下 8:2 字幕、圖片資訊卡疊加。
   - `lifestyle-9x16`：9:16 一鏡到底生活感口說 Reels（經驗分享／心路歷程／QA）、1.0x 原速、上下約 8:2 字幕、圖片資訊卡＋特效字卡＋配樂。
@@ -26,7 +26,7 @@ AI Agent 原生的宣告式本地影音剪輯工作台（IG Reels、Stories、Sh
 - **原始素材與原稿區唯讀保護（`00_raw/` 與 `00_storyboard/`）**：`init_project.py` 僅在建立全新專案時建好空資料夾方便使用者拖檔；**建立完成後 `00_raw/` 與 `00_storyboard/` 嚴格唯讀，嚴禁 AI 在其中新增、修改、搬移或刪除任何檔案**（`.claude/settings.json` 亦已鎖定規則）。
 - 已發布的專案清理後整包移到 `_archive/`，資料夾名稱不變；清理的留刪原則見 talking-head-reel skill「發布後收尾」與 `archive_project.py`。
 - 跨專案共用的素材（配樂、SFX 索引 `_library/sfx/index.tsv`、Soul IDs `_library/brand/soul_ids.json`、B-roll、字型、LUT、片頭片尾、品牌）放 `_library/`，專案內只引用、不複製。
-- 可重複使用的處理流程寫成 `scripts/` 裡的腳本，不要每次重打一長串 ffmpeg。開案建架構用 `scripts/init_project.py`，發布後清理封存用 `scripts/archive_project.py`，口播剪輯用 `scripts/talkcut/talkcut.py`，多軌多分鏡／手繪分鏡／Remotion／Higgsfield 調度用 `scripts/engines/` 下的適配器，輕量 HTML 動畫用 `scripts/hyperframes/`，SVG 場景用 `scripts/svgreel/svgreel.py`。
+- 可重複使用的處理流程寫成 `scripts/` 裡的腳本，不要每次重打一長串 ffmpeg。開案建架構用 `scripts/init_project.py`，發布後清理封存用 `scripts/archive_project.py`，口播剪輯用 `scripts/talkcut/talkcut.py`，多軌多分鏡／手繪分鏡／Remotion／Blender／Higgsfield 調度用 `scripts/engines/` 下的適配器，輕量 HTML 動畫用 `scripts/hyperframes/`，SVG 場景用 `scripts/svgreel/svgreel.py`。
 - **系統架構與 Schema 規格文件**：需要修改引擎、新增適配器或查詢 `timeline.json` / `media_catalog.json` / `words.json` / `beats.json` 完整欄位契約時，請查閱 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 與 [docs/SPEC.md](docs/SPEC.md)（平時日常剪片按需查閱即可）。
 
 ## 剪輯流程
@@ -34,13 +34,13 @@ AI Agent 原生的宣告式本地影音剪輯工作台（IG Reels、Stories、Sh
 - **多分鏡／多素材／重特效案（`cinema-9x16`）**：剪法與特效調度的唯一總控依據是 `04_edit/timeline.json`（由 `shot_logger.py` 視覺場記 `media_catalog.json`、`storyboard_prep.py` 手繪解讀 `storyboard.md`、`beat_detect.py` 拍點 `beats.json` 與 `talkcut align` 逐字時間 `words.json` 支撐）；先跑 `timeline_compiler.py lint` 與 `--proxy` 秒剪驗節奏，必要時可隨時用 `export-fcpxml` 匯出進 DaVinci Resolve / FCP。
 - **SVG 場景片段**：剪法依據為 `04_edit/shot_<描述>.json`（規格見 svg-scene-reel skill）。
 - `04_edit/edit_config.json` 管版型、響度、變速、切靜音、轉錄、字幕樣式與配樂；改樣式先改這份。
-- 先定內容、再做包裝：口播案審文字稿、手繪分鏡案審 `storyboard.md` 與免費 Animatic、多分鏡案審 `--proxy` 快剪；確認節奏與內容鎖定後，才進精裝字幕、Remotion 特效與 Higgsfield 付費生成。
+- 先定內容、再做包裝：口播案審文字稿、手繪分鏡案審 `storyboard.md` 與免費 Animatic、多分鏡案審 `--proxy` 快剪；確認節奏與內容鎖定後，才進精裝字幕、Remotion／Blender 免費特效與 Higgsfield 付費生成。
 - 大幅刪改（超過全片一成，或會動到已做好的動畫／資訊卡／付費 VFX）先列刀單（台詞、秒數、理由）給使用者確認再動手。
 - 成片放 `05_exports/`，命名 `vNN_描述.mp4`，版本號遞增，ffmpeg 一律用 `-n`。只有要給使用者審的版本進 `05_exports/`；自我檢查用的中間版輸出到暫存目錄。
 - 交給使用者審片前先自我檢查：
   - 畫面：抽幀拼成縮圖總覽並實際看圖，確認構圖、字幕、資訊卡／動畫（不遮臉、不超區）與黑邊；
   - 音訊剪點（口播類）：成片重新轉逐字稿（`talkcut verify`），逐一核對每個接點沒有切到字或殘音；
-  - 跨鏡與特效接縫（多分鏡／特效類）：跑 `timeline_compiler.py qa-strip` 與 `seam_qa.py check` 實際看圖檢查切點與 4 幀接縫。
+  - 跨鏡與特效接縫（多分鏡／特效類）：跑 `remotion_adapter.py layout-qa`、`timeline_compiler.py qa-strip` 與 `seam_qa.py check / freeze-check / audit-sfx` 確認切點、排版、曝光與音效。
 
 ## 平台共通規格
 - 輸出容器與編碼：1080×1920（9:16）、30fps、H.264 + AAC。

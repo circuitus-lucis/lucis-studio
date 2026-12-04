@@ -11,7 +11,7 @@
   - 清理（使用 trash，可自垃圾桶復原）：
       1. 01_clips/（剪接中繼分段檔）
       2. 05_exports/ 內除了 --keep 以外的所有舊版本成片（含 Animatic 與 Proxy 預覽檔）
-      3. 02_graphics/ 內的中繼生成目錄（cards/、cards_*/、renders/、previews/、node_modules/、.hyperframes/、.remotion/）與 timeline.json 中未中選的廢片 Takes
+      3. 02_graphics/ 內的中繼生成目錄（cards/、cards_*/、frames/、renders/、previews/、node_modules/、.hyperframes/、.remotion/）與 timeline.json 中未中選的廢片 Takes
       4. 04_edit/ 內可重建的圖片快取目錄（media_index/、storyboard_panels/、frames/）
       5. 清理後變成空目錄的選用資料夾（02_graphics/、03_audio/、06_publish/）
   - 嚴格不動：00_raw/ 與 00_storyboard/（原始素材與紙本手繪原稿絕不自動刪除，僅列出大小）。
@@ -21,7 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE_DIR = ROOT / "_archive"
-INTERMEDIATE_GFX_DIRS = {"cards", "renders", "previews", "node_modules", ".hyperframes", ".remotion"}
+INTERMEDIATE_GFX_DIRS = {"cards", "frames", "renders", "previews", "node_modules", ".hyperframes", ".remotion"}
 INTERMEDIATE_EDIT_DIRS = {"media_index", "storyboard_panels", "frames"}
 
 

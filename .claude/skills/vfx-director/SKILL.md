@@ -1,12 +1,13 @@
 ---
 name: vfx-director
-description: Lucis Studio 多引擎誇張特效中控調度技能：引擎路由決策樹（Image / HyperFrames / Remotion / Higgsfield CLI / svgreel）、Higgsfield 年費點數審批閘口、Sketch → Keyframe → Video 兩段式低成本生成、SFX 音效對拍與 Seam QA 四幀接縫品管。
+description: Lucis Studio 多引擎誇張特效中控調度技能：引擎路由決策樹（Image / HyperFrames / Remotion / Blender 3D / Higgsfield CLI / svgreel）、Higgsfield 年費點數審批閘口、Sketch → Keyframe → Video 兩段式低成本生成、SFX 音效對拍與 Seam QA 視覺音訊品管。
 ---
 
 # 多引擎誇張特效調度（VFX Director）
 
 核心工具：
 - Remotion 特效與 Master 合成：`python3 -I scripts/engines/remotion_adapter.py`（按需查閱 [docs/vendor-skills/remotion/SKILL.md](../../../docs/vendor-skills/remotion/SKILL.md)、124 張鏡頭配方索引 [docs/vendor-skills/video-shotcraft/INDEX.md](../../../docs/vendor-skills/video-shotcraft/INDEX.md) 與動效避坑準則 [MOTION_CRAFT_RULES.md](../../../docs/vendor-skills/video-shotcraft/MOTION_CRAFT_RULES.md)）
+- Blender 3D Headless 渲染（免費本機 Metal GPU）：`python3 -I scripts/engines/blender_adapter.py`（按需查閱 [docs/vendor-skills/blender/GUIDE.md](../../../docs/vendor-skills/blender/GUIDE.md)）
 - Higgsfield CLI（吃現有年費點數）：`python3 -I scripts/engines/higgsfield_adapter.py`
 - 接縫／數值曝光／卡幀／SFX 品管：`python3 -I scripts/engines/seam_qa.py`
 - SFX 混音、人臉安全區與抽幀：`python3 -I scripts/talkcut/talkcut.py sfx` / `face-safe` / `extract-frame`
@@ -17,7 +18,8 @@ description: Lucis Studio 多引擎誇張特效中控調度技能：引擎路由
 |---|---|---:|---|
 | 靜態截圖、直角微陰影資訊卡 | `image`（`talkcut animate` / `timeline V3`） | 免費 | 速度最快，保留原圖清晰度 |
 | 16:9 舊系列簡單概念字卡 | `hyperframes` | 免費 | 輕量 HTML 無狀態 `render(t)` |
-| 誇張逐字動態字幕、3D／數據爆衝字卡、鏡頭震動、急推、Glitch、轉場、全片合成 | **`remotion`** | 免費 | 100% 精準可控、無限重算、可吃 `words.json` 與 `beats.json` |
+| 誇張逐字動態字幕、2.5D／數據爆衝字卡、鏡頭震動、急推、Glitch、轉場、全片合成 | **`remotion`** | 免費 | 100% 精準可控、無限重算、可吃 `words.json` 與 `beats.json` |
+| 真實 3D 產品棚拍、物理光影／金屬折射、3D 立體標題透明疊加、程式化 CG 運鏡 | **`blender`** | 免費 | 本機 Apple Silicon Metal GPU 免費無限重算，支援 MP4 與 ProRes 4444 透明通道 |
 | 寫實／超現實魔幻 VFX、人物變身、電影運鏡（Cinema Studio）、角色一致性鏡頭（Soul ID）、AI B-roll | **`higgsfield`** | **扣年費點數** | 必須先過點數預算閘口，優先走兩段式 Keyframe → Video |
 | 台灣／地點扁平向量插畫空景 | `svgreel` | 免費 | 附 CC BY 4.0 標註 |
 | 轉場撞擊聲、Whoosh、Riser、Pop | **`sfx`**（`_library/sfx/index.tsv`） | 免費 | 誇張特效必配，強化視覺體感 |
@@ -35,6 +37,21 @@ description: Lucis Studio 多引擎誇張特效中控調度技能：引擎路由
    ```
    過關後才跑 `render-overlay`（透明 ProRes 4444 `.mov`）或 `render-master`（全片合成）。
 4. **誇張動態字幕**：先確認 `04_edit/words.json` 已由 `talkcut align` 產生，再透過 `render-subtitles` 輸出透明字幕軌，或於 `timeline.json` 開啟 `kinetic_subtitles.enabled: true` 由 Master 一次合成。
+
+## 2b. Blender 3D Headless 工作流（免費物理光影與立體 CG 主力）
+1. **寫場景前**：先確認 `python3 -I scripts/engines/blender_adapter.py status`，並按需閱讀 [docs/vendor-skills/blender/GUIDE.md](../../../docs/vendor-skills/blender/GUIDE.md)。
+2. **建構場景骨架**：
+   ```bash
+   python3 -I scripts/engines/blender_adapter.py init-scene <專案> --gen fx_3d_01 --template studio_product [--transparent]
+   ```
+3. **先渲低解析單幀確認構圖與曝光**（內建全域 GPU 鎖＋自動手繪對比＋數值曝光檢查）：
+   ```bash
+   python3 -I scripts/engines/blender_adapter.py still <專案> --gen fx_3d_01 --frame 15 --scale 50 --samples 16
+   ```
+4. **鎖定後全動畫算圖**（內建 SHA-256 指紋快取防重算；`transparent: true` 自動輸出 ProRes 4444 `.mov`，否則輸出 H.264 `.mp4` 並寫回 `timeline.json`）：
+   ```bash
+   python3 -I scripts/engines/blender_adapter.py render <專案> --gen fx_3d_01
+   ```
 
 ## 3. Higgsfield 生成式 VFX 工作流（強制點數安全閘口）
 > **鐵律**：`@higgsfield/cli` 吃使用者真實年費點數（且不適用網頁版 Unlimited 優惠）。**嚴禁在未獲得使用者明確點頭前加上 `--approved`！**

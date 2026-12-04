@@ -8,6 +8,8 @@
 ## [Unreleased]
 
 ### Added
+- **Blender Headless 3D 免費算圖管線（`scripts/engines/blender_adapter.py` + `scripts/blender/lucis_blender.py` + `docs/vendor-skills/blender/GUIDE.md`）**：
+  - 純 Python 標準庫封裝本機 Blender 4.x/5.x（Apple Silicon Metal GPU、AgX 色彩管理），提供 `status`、`init-scene`（內建 `studio_product` / `title_3d` / `camera_orbit` 範本）、`still`（低解析單幀＋手繪並排對比＋自動數值曝光檢測）、`render`（`fcntl` 全域 GPU 排他鎖＋SHA-256 指紋快取防重算＋透明 ProRes 4444 `.mov`／H.264 `.mp4` 雙輸出）與 `select`，無縫銜接 `timeline_compiler.py`、`remotion_adapter.py` 與 `archive_project.py`（新增 `frames/` 中繼清理）。
 - **Remotion DOM 自動排版探針（`LayoutQAProbe` + `qa.mjs` + `remotion_adapter.py layout-qa`）**：在渲染前自動偵測 `[data-qa]` 元素的安全區越界（`OUT`）、容器裁切（`CLIP`）、子文字溢出（`SPILL`）與字卡／字幕互撞（`OVERLAP`），要求 `FAILS 0` 才放行全片合成。
 - **全自動數值視覺與音訊品管（`scripts/engines/seam_qa.py` 升級，純標準庫遵守 ADR-01）**：
   - `exposure`（並整合進 `check`）：純 Python 標準庫＋`ffprobe`/`ffmpeg` 自動計算亮度分位數、高光過曝比例、暗部發灰與對比／彩度。

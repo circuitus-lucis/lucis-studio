@@ -1,6 +1,6 @@
 # Lucis Studio 宣告式規格與介面契約（SPEC）
 
-> 適用版本：**`v0.2.0`**  
+> 適用版本：**`v0.2.x (Unreleased)`**  
 > 本文件定義 `04_edit/` 與 `_library/` 中所有宣告式檔案的正式 Schema、欄位語意、目錄唯讀邊界，以及各引擎工具的 Exit Code 安全契約。系統架構脈絡見 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 ---
@@ -14,7 +14,7 @@
 | `00_raw/` | **嚴格唯讀** | 原始實拍、B-roll、多機位影片 | 永遠不自動刪除，僅提示大小 |
 | `00_storyboard/` | **嚴格唯讀** | 單格大張紙本手繪分鏡拍照原檔 | 永遠永久保留 |
 | `01_clips/` | 讀寫（快取） | `talkcut` / `timeline_compiler` 切片快取（`.mkv`） | 自動 `trash` |
-| `02_graphics/` | 讀寫 | 資訊卡原圖、動畫原始碼、引擎生成 Takes | 保留原圖、原始碼與 `selected` Take；`trash` 廢片 Takes 與 `cards*`/`renders`/`previews`/`.remotion`/`.hyperframes`/`node_modules` |
+| `02_graphics/` | 讀寫 | 資訊卡原圖、動畫／3D 場景原始碼、引擎生成 Takes | 保留原圖、原始碼（如 `scene.py`）與 `selected` Take；`trash` 廢片 Takes 與 `cards*`/`frames`/`renders`/`previews`/`.remotion`/`.hyperframes`/`node_modules` |
 | `03_audio/` | 讀寫 | 專案專屬配樂或音效 | 若為空目錄自動 `trash` |
 | `04_edit/` | 讀寫（核心規格） | 所有宣告式規格、逐字稿與記帳紀錄 | 保留規格檔；`trash` 可重建之 `media_index/`、`storyboard_panels/`、`frames/` |
 | `05_exports/` | 寫入（`-n` 禁覆蓋） | 交付審片版、Animatic、Proxy、FCPXML | 僅保留 `--keep` 指定之定稿，其餘 `trash` |
@@ -156,6 +156,31 @@
 ```
 - **兩段式串接規則**：當 `stage == "video"` 時，`higgsfield_adapter.py` 依序自動挑選 `--start-image`：① `keyframe_takes` 中 `status == "selected"` 的圖片 → ② `start_frame_from` 自動抽出的無損實拍幀 → ③ `sketch_ref` 淨化線稿。
 
+#### Blender Generator（本機免費 3D Headless）
+```json
+"fx_3d_01": {
+  "engine": "blender",
+  "script": "02_graphics/fx_3d_01/scene.py",
+  "blend_file": null,
+  "render_engine": "BLENDER_EEVEE",
+  "duration": 3.0,
+  "samples": 32,
+  "transparent": false,
+  "sketch_ref": "04_edit/storyboard_panels/p03_clean.png",
+  "params": { "text": "LUCIS 3D" },
+  "rendered_file": "02_graphics/fx_3d_01/renders/fx_3d_01_take01.mp4",
+  "takes": [
+    {
+      "take": 1, "file": "02_graphics/fx_3d_01/renders/fx_3d_01_take01.mp4",
+      "render_engine": "BLENDER_EEVEE", "samples": 32, "scale_pct": 100,
+      "transparent": false, "frames": 90, "fingerprint": "<sha256_16>",
+      "status": "selected", "created_at": "2026-12-04T..."
+    }
+  ]
+}
+```
+- **雙輸出契約**：`transparent: true` 時自動封裝為 ProRes 4444 透明通道 `.mov`（`yuva444p10le`，供 `V3_fx_overlay` 疊加）；`transparent: false` 時封裝為 H.264 `.mp4`（供 `V1_main` / `V2_broll`）。`render_engine` 支援 `"BLENDER_EEVEE"`（預設）或 `"CYCLES"`（Apple Silicon Metal GPU）。
+
 ---
 
 ## 3. 感知與場記資料契約
@@ -267,4 +292,7 @@
 | `higgsfield_adapter.py run` 未帶 `--approved` | **安全閘口強制攔截，零扣點** | `2` |
 | `higgsfield_adapter.py run` 該階段既有 `takes` 已達 `max_retries`（且未加 `--force`） | **抽卡上限攔截，零扣點** | `3` |
 | `higgsfield_adapter.py run` 命中相同參數 SHA-256 指紋且檔案存在（且未加 `--force`） | 直接回傳快取檔路徑，**零扣點** | `0` |
+| `blender_adapter.py status / still / render` 找不到本機 Blender 執行檔 | 提示安裝路徑或 `BLENDER_BIN` 環境變數並中止 | `2` |
+| `blender_adapter.py still / render` 等待全域 GPU 鎖（`/tmp/lucis-blender-gpu.lock`）逾時 | 中止並提示檢查殘留 Blender 程序（防止 GPU 併發崩潰） | `4` |
+| `blender_adapter.py render` 命中相同腳本＋參數 SHA-256 指紋且檔案存在（未加 `--force`） | 直接回傳快取檔路徑並同步 `rendered_file`，免重算 | `0` |
 | `archive_project.py` 未加 `--apply` | 嚴格乾跑預覽，不動任何檔案；加 `--apply` 一律使用 macOS `trash`（可復原），嚴格不動 `00_raw/` 與 `00_storyboard/` | `0` |

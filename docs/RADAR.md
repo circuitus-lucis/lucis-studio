@@ -13,8 +13,9 @@
 | 2026-12-03 | `mylxsw/cinematic-video-skill` | 紀錄片動效／DOM 排版探針／節奏規則（L4 QA） | `Lv.0（已落地）` | 零 | 已將 DOM 自動排版探針（`OUT/CLIP/SPILL/OVERLAP`）落地為 `LayoutQAProbe.tsx`＋`qa.mjs`＋`remotion_adapter.py layout-qa`，並收納閱讀停留節奏準則。 |
 | 2026-12-03 | `vibegameengine/video-motion-craft` | 動效判例法（Case Law）＋避坑清單（L4 QA） | `Lv.0（已落地）` | 零 | 已萃取動效避坑條文至 `docs/vendor-skills/video-shotcraft/MOTION_CRAFT_RULES.md` 與 `vfx-director`。 |
 | 2026-12-03 | `sub-level/marketing-videos` | 發表片方法論／參考片量測（L3 規格） | `Lv.0（已落地）` | 零 | 已收納「參考片逐幀量測」與「Variants as Props」原則至 `MOTION_CRAFT_RULES.md` 與 `vfx-director`；不接其付費 Higgsfield MCP。 |
-| 2026-12-03 | `Leonxlnx/escapement` | 數值曝光 QA＋音效授權溯源（L4 QA） | `Lv.0（已落地）` | 零 | 已落地 `seam_qa.py exposure`（並整合進 `check`）與 `_library/sfx/index.tsv` 的 `source_url/license/author` 溯源欄位；不引入 Blender 管線。 |
+| 2026-12-03 | `Leonxlnx/escapement` | 數值曝光 QA＋GPU 渲染鎖＋音效授權溯源（L4/L5） | `Lv.0（已落地）` | 零 | 已落地 `seam_qa.py exposure`、`_library/sfx/index.tsv` 授權溯源，以及全域 GPU 渲染鎖設計（導入 `blender_adapter.py`）。 |
 | 2026-12-03 | `kiselas/every-frame-is-code` | HTML/Canvas 去廉價 AI 動效感準則（L5 知識） | `Lv.0（已落地）` | 零 | 已萃取去廉價動效感反模式至 `MOTION_CRAFT_RULES.md`。 |
 | 2026-12-03 | `sarpstar/cinecode` | 先審前兩場製片閘口（L3 流程） | `Lv.0（已落地）` | 零 | 已吸收「先審前 1–2 場再全算」閘口概念；不引入純程式從零拍故事片引擎。 |
 | 2026-12-03 | `berlinify/motion-lab` | 三管線實驗室（Remotion＋Motion Canvas＋Satori） | `Lv.3 Skip` | 零 | **無 LICENSE（商用法律風險）**、高度重疊、依賴過重且含聯網 HDRI，明確排除。 |
 | 2026-12-03 | `Vincentwei1021/video-talkcraft` | 口播動效／字級對齊／人臉安全區（L2＋L4＋L5） | `Lv.3 Skip` | 零（**嚴禁複製任何程式碼或卡片**） | ⚠️ **PolyForm Noncommercial 1.0.0（禁止未授權商用）**，明確排除。其暴露之通用缺口改以 Clean-Room 方式自行實作（macOS 原生 Apple Vision 人臉避讓框、`seam_qa.py freeze-check` 與 `audit-sfx`）。 |
+| 2026-12-04 | `Blender 5.x Headless` (`bpy` + Metal GPU) | 物理光影 3D 棚拍／透明立體疊加／程式化 CG（L5 引擎） | `Lv.2 Adapter（已落地）` | 按需指南收斂於 `docs/vendor-skills/blender/`（啟動成本 0 bytes） | 免費開源（GPL 執行檔、產出素材歸創作者），以 `blender_adapter.py`＋`scripts/blender/lucis_blender.py` 封裝，含全域 GPU 排他鎖、SHA-256 指紋快取、手繪對比與 MP4／ProRes 4444 雙輸出。 |

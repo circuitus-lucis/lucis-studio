@@ -1,6 +1,6 @@
 # Lucis Studio 系統架構與設計決策（ARCHITECTURE）
 
-> 適用版本：**`v0.2.0`**  
+> 適用版本：**`v0.2.x (Unreleased)`**  
 > 配套檔案：所有 JSON / TSV / Markdown 欄位契約詳見 [SPEC.md](SPEC.md)；AI 執行憲法與安全閘口見 [CLAUDE.md](../CLAUDE.md)。
 
 ---
@@ -12,7 +12,7 @@ Lucis Studio 是一套 **AI Agent 原生的宣告式本地影音剪輯與特效�
 `v0.1.0` 解決的是「單軌口播短影音自動剪輯（去贅詞、響度統一、驗剪點、字幕、輕量字卡）」；`v0.2.0` 在**完全向下相容既有 4 條輕量分線**的前提下，向上抽出一層**中控調度架構（Control Plane）**，一次補齊三塊核心能力：
 1. **多分鏡／多素材 AI 自動化剪輯**：讓 AI 看懂無聲 B-roll、60fps 慢動作、HDR 與多機位素材，以多軌聲畫解耦時間軸（J/L-Cut、B-roll、轉場、卡拍）組裝成片。
 2. **單格紙本手繪分鏡管線**：把紙上拍照轉成 AI 可讀原色稿、引擎可用的高對比線稿控制圖，以及零點數免費動態草稿（Animatic）。
-3. **多引擎誇張特效調度**：以統一規格與安全閘口整合 **Remotion**（免費無限重算的動態字幕／3D／轉場／全片合成）與 **Higgsfield CLI**（吃年費點數的寫實 VFX／Soul ID／Cinema Studio），並保留 **FCPXML 逃生門** 無縫銜接專業 NLE。
+3. **多引擎誇張特效調度**：以統一規格與安全閘口整合 **Remotion**（免費無限重算的動態字幕／2.5D 字卡／轉場／全片合成）、**Blender Headless**（免費本機 Metal GPU 物理光影 3D 棚拍與透明立體疊加）與 **Higgsfield CLI**（吃年費點數的寫實 VFX／Soul ID／Cinema Studio），並保留 **FCPXML 逃生門** 無縫銜接專業 NLE。
 
 ---
 
@@ -47,6 +47,7 @@ flowchart TB
     subgraph L5["Layer 5: 多引擎編譯、渲染與封存（scripts/engines/ & scripts/）"]
         E1["timeline_compiler.py<br/>FFmpeg Proxy 秒剪・多軌正式渲染・FCPXML 匯出"]
         E2["remotion_adapter.py + scripts/remotion/<br/>錨點解析・手繪對比 Still・DOM 排版探針・ProRes 4444・Master 合成"]
+        E2B["blender_adapter.py + scripts/blender/<br/>Headless 3D・Metal GPU 鎖・手繪對比 Still・MP4 / ProRes 4444 透明層"]
         E3["higgsfield_adapter.py<br/>@higgsfield/cli・上傳快取・兩段式生成・cost_log.jsonl"]
         E4["talkcut.py / svgreel.py / hyperframes / archive_project.py"]
     end
@@ -63,12 +64,12 @@ flowchart TB
 2. **語音＋視覺雙盤點**：`talkcut transcribe` 轉逐字稿、`shot_logger.py scan` 為所有無聲 B-roll 與多機位建立聯絡表與 `media_catalog.json`、`beat_detect.py analyze` 算出 `beats.json`。
 3. **口播定案與升級**：確認主口播文字稿並產出 `04_edit/words.json`，必要時用 `timeline_compiler.py from-talkcut` 一鍵升級為 `04_edit/timeline.json`。
 4. **多軌組裝與秒剪審節奏**：編寫 `V2_broll`（L-Cut／慢動作）、`A1`（J-Cut）、`A2_ambience`、`A3_sfx` 與 `generators` → `lint` → `render --proxy` 秒出 540×960 確認節奏。
-5. **特效生成與精裝合片**：免費動態走 `remotion_adapter.py`（先 `still` 比對再渲染）；付費寫實特效走 `higgsfield_adapter.py`（`estimate` → 使用者確認 → `keyframe` → `video`）→ `render-master` 或 FFmpeg 正式合成 → `qa-strip`＋`seam_qa` 品管交片。
+5. **特效生成與精裝合片**：免費動態字幕／轉場走 `remotion_adapter.py`（先 `still`＋`layout-qa` 再渲染）；免費物理 3D／透明立體道具走 `blender_adapter.py`（先 `still` 看曝光再全算）；付費寫實特效走 `higgsfield_adapter.py`（`estimate` → 使用者確認 → `keyframe` → `video`）→ `render-master` 或 FFmpeg 正式合成 → `qa-strip`＋`seam_qa`（接縫／曝光／卡幀／SFX）品管交片。
 
 ### 模式 B：Visual-First（無口播／單格手繪分鏡驅動）
 1. **手繪前處理**：單格拍照放入 `00_storyboard/` → `storyboard_prep.py prep` 轉正淨化並產出 `storyboard.md` 骨架。
 2. **解讀確認與免費 Animatic**：AI 逐格看原色圖填寫 `storyboard.md`（標明待確認疑問）→ 使用者確認 → `storyboard_prep.py animatic` 產出 `v00_animatic.mp4`（配樂或靜音）先確認節奏。
-3. **素材配對與生成**：實拍補齊的格子放 `00_raw/` 進 `media_catalog.json`；需程式特效的格子派 `remotion`（帶 `sketch_ref` 做左右對比）；需寫實魔幻 VFX 的格子派 `higgsfield`（以 `pNN_clean.png` 跑 `Sketch → Keyframe → Video`）。
+3. **素材配對與生成**：實拍補齊的格子放 `00_raw/` 進 `media_catalog.json`；需動態排版／字幕的格子派 `remotion`（帶 `sketch_ref` 左右對比＋`layout-qa`）；需物理 3D 棚拍／立體道具的格子派 `blender`（帶 `sketch_ref` 左右對比）；需寫實魔幻 VFX 的格子派 `higgsfield`（以 `pNN_clean.png` 跑 `Sketch → Keyframe → Video`）。
 4. **合成與 NLE 逃生門**：整合進 `timeline.json` 正式出片，若需達芬奇精細調色直接 `export-fcpxml` 交接。
 
 ---
@@ -77,7 +78,7 @@ flowchart TB
 
 ### ADR-01：所有核心腳本採 `python3 -I` ＋ 純標準庫（無第三方 Python 套件）
 - **背景**：系統環境 Python 隨 Homebrew 升級（如 Python 3.14），若依賴全域 pip 套件極易壞掉或與不同 Agent shell 環境衝突。
-- **決策**：`scripts/` 與 `scripts/engines/` 下所有 Python 腳本均以標準庫＋系統二進位檔（`ffmpeg`、`ffprobe`、`magick`、`whisper-cli`、`higgsfield`、`trash` 與 macOS 原生 `swift` Apple Vision）實作，並明確以 `python3 -I`（隔離模式）呼叫。
+- **決策**：`scripts/` 與 `scripts/engines/` 下所有 Python 腳本均以標準庫＋系統二進位檔（`ffmpeg`、`ffprobe`、`magick`、`whisper-cli`、`higgsfield`、`blender`、`trash` 與 macOS 原生 `swift` Apple Vision）實作，並明確以 `python3 -I`（隔離模式）呼叫。
 - **影響**：跨機器與跨 Agent（Claude Code / Antigravity / Codex）零環境配置成本；缺點是較重的數值演算法（如 `beat_detect.py`、`sync-multicam` 與 `seam_qa.py` 曝光／音訊統計）須自行以 `array`/`math` 實作精簡版。
 
 ### ADR-02：Higgsfield 採 `@higgsfield/cli`（吃現有年費點數），不串獨立付費 API
@@ -87,7 +88,7 @@ flowchart TB
 ### ADR-03：Remotion 採官方 Agent Skills ＋ 內建本機 Range HTTP 伺服器
 - **背景**：Remotion 官方已棄用舊版託管 `@remotion/mcp`，改以 Agent Skills（`remotion-dev/skills`）＋ Studio WebMCP 提供代理能力；同時 Remotion 渲染 `<OffthreadVideo>` 需要可隨機定位的 HTTP 來源。
 - **決策**：
-  1. 將外部開源知識庫收斂於 `docs/vendor-skills/`（包含 `remotion/` 官方 Remotion Skills 與 `video-shotcraft/` Apache-2.0 124 張鏡頭配方索引及動效判例庫，由 `vfx-director` 按需讀取），**嚴禁展開至頂層自動發現區**，避免日常對話啟動上下文膨脹。
+  1. 將外部開源知識庫收斂於 `docs/vendor-skills/`（包含 `remotion/`、`video-shotcraft/` 與 `blender/`，由 `vfx-director` 按需讀取），**嚴禁展開至頂層自動發現區**，避免日常對話啟動上下文膨脹。
   2. `remotion_adapter.py render-master` 在執行期間於 `127.0.0.1:0` 啟動一次性唯讀執行緒 HTTP 伺服器（完整支援 `Accept-Ranges` / `206 Partial Content`），直接對應專案目錄與 `_library/`，**零複製串流原始 4K 影片，嚴格維持 `00_raw/` 唯讀且不佔雙倍硬碟空間**。
 
 ### ADR-04：單格紙本手繪分鏡採「原色版＋Divide-Blur 淨化版」雙軌輸出
@@ -101,6 +102,12 @@ flowchart TB
 ### ADR-06：分線上下文隔離（`_profiles/`）與 `CLAUDE.md` 輕量化
 - **背景**：把所有系列風格與完整 Schema 塞進單一提示詞會造成跨系列風格污染與 token 浪費。
 - **決策**：`CLAUDE.md` 只保留跨分線憲法與強制閘口；分線細節留在 `_profiles/<profile>/profile.md`；深層架構與 Schema 契約放在 `docs/`，僅於修改工作台或撰寫複雜規格時按需查閱。
+
+### ADR-07：Blender Headless 3D 採全域 GPU 排他鎖＋雙輸出契約（免費補齊物理 3D 缺口）
+- **背景**：Remotion 擅長 2D/2.5D 動態排版，Higgsfield 擅長寫實生成但需扣年費點數且不可逐像素精準控制；兩者之間存在「免費、可控物理光影、真實 3D 產品棚拍與透明立體道具」缺口。
+- **決策**：以純標準庫 `blender_adapter.py` 封裝本機 Blender Headless（Apple Silicon Metal GPU）並附共用工具庫 `scripts/blender/lucis_blender.py`（自動相容 Blender 4.x/5.x API 與 AgX 色彩管理）：
+  1. 以 `fcntl.flock` 實作全域 GPU 鎖（`/tmp/lucis-blender-gpu.lock`），防止併發渲染撐爆 Apple Silicon 統一記憶體；
+  2. 輸出採 `transparent: true` → ProRes 4444 透明 `.mov`、`transparent: false` → H.264 `.mp4`，與 `timeline_compiler`／`remotion_adapter` 無縫銜接。
 
 ---
 
