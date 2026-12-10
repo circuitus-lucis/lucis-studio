@@ -154,6 +154,7 @@
   "takes": []
 }
 ```
+- **Soul ID 傳遞**：`soul_id` 可填註冊表別名或 Soul UUID，`higgsfield_adapter.py` 解析後一律以模型參數 `custom_reference_id` 傳給 CLI（Soul 2.0／Soul Cinematic 的 `model get` 參數名；若 `params` 已自帶 `custom_reference_id` 則不覆蓋）。
 - **兩段式串接規則**：當 `stage == "video"` 時，`higgsfield_adapter.py` 依序自動挑選 `--start-image`：① `keyframe_takes` 中 `status == "selected"` 的圖片 → ② `start_frame_from` 自動抽出的無損實拍幀 → ③ `sketch_ref` 淨化線稿。
 
 #### Blender Generator（本機免費 3D Headless）
@@ -272,10 +273,26 @@
   ```json
   {
     "souls": {
-      "lucis_main": { "id": "<higgsfield_soul_uuid>", "note": "本人正面／側面常用形象" }
+      "lucis_main": {
+        "id": "<higgsfield_soul_uuid>",
+        "name": "lucis_main",
+        "model": "soul-2",
+        "note": "本人正面／側面常用形象",
+        "trained_at": "<ISO8601>",
+        "image_count": 20,
+        "images_sha256": "<照片集合＋模型指紋>",
+        "credits_spent": 25.0
+      }
     }
   }
   ```
+  - 由 `higgsfield_adapter.py soul-create --approved` 訓練成功後自動寫入；`id` 為必填，其餘欄位為訓練溯源（舊格式僅 `id`／`note` 仍相容）。
+  - `model`：訓練旗標 `soul-2`（對應 `text2image_soul_v2`）或 `soul-cinematic`（對應 `soul_cinematic`）。
+  - `images_sha256`：照片內容（不論檔名順序）＋訓練模型的指紋，用於擋下同組照片重複訓練扣點。
+  - `credits_spent`：訓練前後帳戶餘額差（CLI 無訓練估價指令，以實扣為準）。
+- **`_library/brand/soul_refs/<別名>/`**：`soul-create` 預設讀取的訓練照片（5–20 張 jpg／png／webp）。
+- **`_library/brand/soul_tests/<別名>/<YYYYmmdd-HHMMSS>/`**：`soul-test` 試生圖輸出與 `contact_sheet.png`（上排訓練照、下排生成圖）。
+- **`_library/brand/soul_cost_log.jsonl`**（僅追加）：每次 `soul_train`／`soul_test` 一行，含 `timestamp`、`action`、`alias`、`soul_id`、`model`、`credits_spent`、`balance_after`；訓練另附同期 `transactions`（`account transactions` 的 spend 紀錄）供對照。
 
 ---
 
@@ -284,6 +301,7 @@
 | 工具／條件 | 行為 | Exit Code |
 |---|---|---:|
 | 任何成片輸出（`talkcut`、`timeline_compiler`、`remotion_adapter`、`storyboard_prep`、`svgreel`）遇到目標檔已存在 | 嚴禁覆蓋，中止並要求換新版本號（寫入採 `.part.*` 原子替換） | `1` |
+| `talkcut.py subtitle`／`animate --subtitle` 的字幕超出安全區寬度，或任一行超過 `edit_config.json` 的 `subtitle.max_chars_per_line`（全形字算 1、半形字算 0.5、空白不算） | 中止未出片並列出超限的行與字數（`--subtitle` 在疊動畫前就先檢查） | `1` |
 | `timeline_compiler.py lint` 偵測到 `ERROR`（缺檔、未中選 generator、負長度） | 中止並列出全部錯誤（僅 `WARN` 則正常通過回 `0`） | `1` |
 | `remotion_adapter.py layout-qa` 偵測到任一 `OUT` / `CLIP` / `SPILL` / `OVERLAP` 或無探針回報 | 中止並印出違規幀號、具體違規項目與截圖路徑（全數通過回 `0`） | `1` |
 | `seam_qa.py exposure --strict` 偵測到過曝、死白、全黑、暗部發灰或對比過平 | 印出各幀亮度分位數與異常項目並中止（未帶 `--strict` 僅列印 `WARN` 回 `0`） | `1` |
@@ -292,6 +310,9 @@
 | `higgsfield_adapter.py run` 未帶 `--approved` | **安全閘口強制攔截，零扣點** | `2` |
 | `higgsfield_adapter.py run` 該階段既有 `takes` 已達 `max_retries`（且未加 `--force`） | **抽卡上限攔截，零扣點** | `3` |
 | `higgsfield_adapter.py run` 命中相同參數 SHA-256 指紋且檔案存在（且未加 `--force`） | 直接回傳快取檔路徑，**零扣點** | `0` |
+| `higgsfield_adapter.py soul-create` 照片數不在 5–20、任一張格式不符／短邊 < 960px／Apple Vision 人臉數 ≠ 1、別名已登記或同組照片＋模型已訓練（後兩者可 `--force`） | **拒跑並列出全部原因，零扣點** | `2` |
+| `higgsfield_adapter.py soul-create` 檢查全過但未帶 `--approved`；`soul-test` 未帶 `--approved` | 僅印檢查結果／官方估價單，**零扣點** | `0` |
+| `higgsfield_adapter.py soul-create --approved` 訓練失敗或逾時（45 分鐘） | 已扣點仍寫入 `soul_cost_log.jsonl`，不登記註冊表並中止 | `1` |
 | `blender_adapter.py status / still / render` 找不到本機 Blender 執行檔 | 提示安裝路徑或 `BLENDER_BIN` 環境變數並中止 | `2` |
 | `blender_adapter.py still / render` 等待全域 GPU 鎖（`/tmp/lucis-blender-gpu.lock`）逾時 | 中止並提示檢查殘留 Blender 程序（防止 GPU 併發崩潰） | `4` |
 | `blender_adapter.py render` 命中相同腳本＋參數 SHA-256 指紋且檔案存在（未加 `--force`） | 直接回傳快取檔路徑並同步 `rendered_file`，免重算 | `0` |

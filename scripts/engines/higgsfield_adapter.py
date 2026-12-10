@@ -8,6 +8,13 @@
       查詢可用的 Higgsfield 模型 job_type（零扣點）。
   higgsfield_adapter.py soul-list
       列出帳號內的 Soul ID 與 _library/brand/soul_ids.json 註冊清單（零扣點）。
+  higgsfield_adapter.py soul-create <別名> --images <照片資料夾> [--model soul-2|soul-cinematic] [--name 顯示名] [--note 說明] [--approved] [--force]
+      訓練跨專案虛擬人 Soul ID。無 --approved 時只做零扣點檢查（5–20 張、短邊 ≥ 960px、
+      Apple Vision 每張恰一張臉、別名與同組照片＋模型防重複），任一不合格即拒跑；
+      帶 --approved 才訓練、等待完成、以前後餘額差＋交易紀錄記帳並登記註冊表，完成後自動印出 soul-test 估價。
+  higgsfield_adapter.py soul-test <別名> [--model soul-2|soul-cinematic|both] [--approved]
+      以註冊表的 Soul 每模型試生 3 張（9:16／1.5k）驗證像不像；無 --approved 只跑官方估價，
+      帶 --approved 才生成並拼「訓練照 vs 生成圖」聯絡表，扣點寫入 _library/brand/soul_cost_log.jsonl。
   higgsfield_adapter.py estimate <專案> [--gen id] [--stage keyframe|video] [--timeline 路徑]
       針對 timeline.json 內待生成的 Higgsfield 鏡頭呼叫 `higgsfield generate cost --json`，
       產出官方精準點數估價表與餘額對照（零扣點，正式執行前必跑）。
@@ -24,6 +31,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SOUL_REGISTRY = ROOT / "_library" / "brand" / "soul_ids.json"
+SOUL_COST_LOG = ROOT / "_library" / "brand" / "soul_cost_log.jsonl"
+SOUL_TESTS_DIR = ROOT / "_library" / "brand" / "soul_tests"
+SOUL_IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp"}
+SOUL_MIN_IMAGES, SOUL_MAX_IMAGES, SOUL_RECOMMENDED_IMAGES = 5, 20, 20  # CLI 限制 5–20；官方網誌建議 20+
+SOUL_MIN_SHORT_SIDE = 960  # 官方網誌建議每張 960px 以上
+SOUL_TRAIN_REF_CREDITS = 25  # 官方網誌參考價（2026-10），CLI 無訓練估價指令，僅供參考
+# 訓練旗標 → 對應生圖 job_type
+SOUL_MODELS = {"soul-2": "text2image_soul_v2", "soul-cinematic": "soul_cinematic"}
+SOUL_TEST_PROMPTS = [
+    ("closeup", "close-up portrait facing the camera, natural soft window light, plain neutral background, photorealistic"),
+    ("halfbody", "medium shot from the waist up, casual outfit, standing in a bright minimal studio, photorealistic"),
+    ("scene", "candid moment walking on a city street at golden hour, shallow depth of field, photorealistic"),
+]
+SOUL_TEST_PARAMS = ["--aspect-ratio", "9:16", "--quality", "1.5k"]
 
 
 def die(msg, code=1):
@@ -156,8 +177,8 @@ def build_gen_plan(proj: Path, gen_id: str, gen: dict, stage_override: str | Non
     params.update(gen.get(f"{stage}_params") or {})
 
     soul = resolve_soul_id(gen.get("soul_id"))
-    if soul and "custom_reference_id" not in params and "soul_id" not in params:
-        params["soul_id"] = soul
+    if soul and "custom_reference_id" not in params:
+        params["custom_reference_id"] = soul
 
     # 解析參考素材（手繪單格、已確認 keyframe、實拍首尾幀）
     media_flags: list[tuple[str, Path]] = []
@@ -279,6 +300,312 @@ def cmd_soul_list(_a):
             print(f"  - {k}: {v}")
         if not reg:
             print("  （尚未登記別名）")
+
+
+# ---------- Soul ID 虛擬人訓練與試生圖 ----------
+def now_iso() -> str:
+    return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
+
+
+def current_balance() -> float:
+    return float(run_hf_json(["account", "status"]).get("credits", 0.0))
+
+
+def load_registry() -> dict:
+    if SOUL_REGISTRY.exists():
+        return json.loads(SOUL_REGISTRY.read_text(encoding="utf-8"))
+    return {"souls": {}}
+
+
+def save_registry(doc: dict):
+    SOUL_REGISTRY.parent.mkdir(parents=True, exist_ok=True)
+    SOUL_REGISTRY.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def append_soul_log(entry: dict):
+    SOUL_COST_LOG.parent.mkdir(parents=True, exist_ok=True)
+    with SOUL_COST_LOG.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def soul_refs_dir(alias: str) -> Path:
+    return ROOT / "_library" / "brand" / "soul_refs" / alias
+
+
+def list_soul_images(folder: Path) -> list[Path]:
+    return sorted(p for p in folder.iterdir() if p.is_file() and not p.name.startswith("."))
+
+
+def load_face_detector():
+    """沿用 talkcut.py 的 Apple Vision 人臉偵測（-I 模式下不會自動把 scripts/ 加進 sys.path，故以檔案路徑載入）。"""
+    import importlib.util
+    path = ROOT / "scripts" / "talkcut" / "talkcut.py"
+    spec = importlib.util.spec_from_file_location("talkcut", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.detect_faces_vision
+
+
+def inspect_soul_images(files: list[Path]) -> list[dict]:
+    """逐張檢查格式、轉正後的解析度與人臉數，回傳每張的檢查結果。"""
+    from concurrent.futures import ThreadPoolExecutor
+    detect = load_face_detector()
+
+    def check(p: Path) -> dict:
+        info = {"file": p.name, "problems": []}
+        if p.suffix.lower() not in SOUL_IMAGE_EXT:
+            info["problems"].append(f"格式 {p.suffix or '（無副檔名）'} 不支援（僅收 jpg／png／webp，HEIC 請先轉 JPG）")
+            return info
+        r = run(["magick", f"{p}[0]", "-auto-orient", "-format", "%w %h", "info:"], check=False)
+        try:
+            w, h = (int(x) for x in r.stdout.split()[:2])
+        except ValueError:
+            info["problems"].append("無法讀取影像")
+            return info
+        info["size"] = f"{w}x{h}"
+        if min(w, h) < SOUL_MIN_SHORT_SIDE:
+            info["problems"].append(f"短邊 {min(w, h)}px < {SOUL_MIN_SHORT_SIDE}px")
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td) / "probe.jpg"
+            run(["magick", f"{p}[0]", "-auto-orient", "-resize", "1600x1600>", str(tmp)], check=False)
+            if not tmp.exists():
+                info["problems"].append("無法轉檔做人臉偵測")
+                return info
+            rr = run(["magick", "identify", "-format", "%w %h", str(tmp)], check=False)
+            tw, th = (int(x) for x in rr.stdout.split()[:2])
+            n = len(detect(tmp, tw, th))
+        info["faces"] = n
+        if n != 1:
+            info["problems"].append(f"偵測到 {n} 張臉（需恰好 1 張）")
+        return info
+
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        return list(ex.map(check, files))
+
+
+def images_fingerprint(files: list[Path], model: str) -> str:
+    """同組照片（不論檔名與順序）＋訓練模型的指紋，用來擋重複訓練扣點。"""
+    digests = sorted(file_sha256(p) for p in files)
+    return hashlib.sha256(json.dumps({"model": model, "images": digests}).encode()).hexdigest()
+
+
+def parse_hf_time(s: str) -> datetime | None:
+    m = re.match(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})?$", s or "")
+    if not m:
+        return None
+    frac = (m.group(2) or "0")[:6].ljust(6, "0")
+    tz = m.group(3) or "Z"
+    tz = "+00:00" if tz == "Z" else tz
+    return datetime.fromisoformat(f"{m.group(1)}.{frac}{tz}")
+
+
+def spend_transactions_since(start: datetime) -> list[dict]:
+    res = run_hf_json(["account", "transactions", "--size", "50"])
+    items = res.get("items", []) if isinstance(res, dict) else res
+    out = []
+    for t in items:
+        ts = parse_hf_time(t.get("created_at", ""))
+        if ts and ts >= start and t.get("action") == "spend":
+            out.append({"created_at": t.get("created_at"), "credits": t.get("credits"), "display_name": t.get("display_name")})
+    return out
+
+
+def resolve_soul_entry(alias: str) -> dict:
+    souls = load_registry().get("souls", {})
+    if alias not in souls:
+        die(f"註冊表 {SOUL_REGISTRY.relative_to(ROOT)} 找不到別名 '{alias}'（請先 soul-create）")
+    entry = souls[alias]
+    return entry if isinstance(entry, dict) else {"id": str(entry)}
+
+
+def soul_test_models(choice: str) -> list[str]:
+    if choice == "both":
+        return list(SOUL_MODELS)
+    return [choice]
+
+
+def print_soul_test_estimate(alias: str, entry: dict, models: list[str]) -> float:
+    balance = current_balance()
+    print(f"=== soul-test 點數估價單（零扣點乾跑｜別名：{alias}｜餘額：{balance:.2f} credits）===\n")
+    print("| 模型 | 鏡頭 | 預估點數 |")
+    print("|---|---|---:|")
+    total = 0.0
+    for m in models:
+        for kind, prompt in SOUL_TEST_PROMPTS:
+            res = run_hf_json(["generate", "cost", SOUL_MODELS[m], "--prompt", prompt, *SOUL_TEST_PARAMS,
+                               "--custom-reference-id", entry["id"]])
+            c = float(res.get("credits", 0.0))
+            total += c
+            print(f"| {SOUL_MODELS[m]} | {kind} | {c:.2f} |")
+    print(f"\n合計 {total:.2f} credits（餘額 {balance:.2f} → 預估剩 {balance - total:.2f}）")
+    print(f"確認後執行：python3 -I scripts/engines/higgsfield_adapter.py soul-test {alias} --model "
+          f"{'both' if len(models) > 1 else models[0]} --approved")
+    return total
+
+
+def cmd_soul_create(a):
+    alias, model = a.alias, a.model
+    folder = Path(a.images).expanduser() if a.images else soul_refs_dir(alias)
+    if not folder.is_absolute():
+        folder = (ROOT / folder).resolve()
+    if not folder.is_dir():
+        die(f"找不到照片資料夾：{folder}\n（建議把 5–20 張照片放進 {soul_refs_dir(alias).relative_to(ROOT)}/）")
+    files = list_soul_images(folder)
+
+    blockers: list[str] = []
+    if not (SOUL_MIN_IMAGES <= len(files) <= SOUL_MAX_IMAGES):
+        blockers.append(f"照片數 {len(files)} 張，CLI 限 {SOUL_MIN_IMAGES}–{SOUL_MAX_IMAGES} 張")
+
+    souls = load_registry().get("souls", {})
+    if alias in souls and not a.force:
+        blockers.append(f"別名 '{alias}' 已登記（id={souls[alias].get('id') if isinstance(souls[alias], dict) else souls[alias]}），重訓請加 --force")
+
+    print(f"=== soul-create 零扣點檢查｜別名：{alias}｜模型：--{model}｜照片：{folder} ===\n")
+    results = []
+    if files and len(files) <= SOUL_MAX_IMAGES:
+        print(f"檢查 {len(files)} 張照片的格式、解析度與人臉（Apple Vision）…", flush=True)
+        results = inspect_soul_images(files)
+        print("| 檔名 | 尺寸 | 人臉 | 結果 |")
+        print("|---|---|---:|---|")
+        for r in results:
+            print(f"| {r['file']} | {r.get('size', '-')} | {r.get('faces', '-')} | {'；'.join(r['problems']) or 'OK'} |")
+        bad = [r for r in results if r["problems"]]
+        if bad:
+            blockers.append(f"{len(bad)} 張照片不合格（見上表）")
+            if all(r.get("faces") == 0 for r in results if "faces" in r) and any("faces" in r for r in results):
+                print("\n提醒：所有照片都偵測到 0 張臉，也可能是 Apple Vision（swift）無法執行，請先確認 `swift --version`。")
+
+    fp = images_fingerprint(files, model) if files else ""
+    if fp and not a.force:
+        dup = next((k for k, v in souls.items() if isinstance(v, dict) and v.get("images_sha256") == fp), None)
+        if dup:
+            blockers.append(f"同一組照片已用 --{model} 訓練過（別名 '{dup}'），確定要重訓請加 --force")
+
+    if 0 < len(files) < SOUL_RECOMMENDED_IMAGES:
+        print(f"\n提醒：目前 {len(files)} 張，官方建議 {SOUL_RECOMMENDED_IMAGES} 張以上效果較穩（不擋）。")
+
+    acct = run_hf_json(["account", "status"])
+    balance = float(acct.get("credits", 0.0))
+    print(f"\n帳號：{acct.get('email', '-')}｜方案：{acct.get('subscription_plan_type', '-')}｜餘額：{balance:.2f} credits")
+    print(f"訓練點數：CLI 無法事先估價；官方網誌參考價 {SOUL_TRAIN_REF_CREDITS} credits（2026-10，實際以扣點為準）")
+
+    if blockers:
+        print("\n❌ 拒絕執行：")
+        for b in blockers:
+            print(f"  - {b}")
+        sys.exit(2)
+
+    if not a.approved:
+        print("\n✅ 檢查全部通過。取得使用者同意後加 --approved 執行訓練：")
+        extra = f" --images {a.images}" if a.images else ""
+        print(f"  python3 -I scripts/engines/higgsfield_adapter.py soul-create {alias}{extra} --model {model}"
+              f"{' --force' if a.force else ''} --approved")
+        return
+
+    # ---- 正式訓練（會扣點）----
+    start = datetime.now(timezone.utc)
+    name = a.name or alias
+    create_cmd = ["soul-id", "create", "--name", name, f"--{model}"]
+    for p in files:
+        create_cmd += ["--image", str(p)]
+    print(f"\n正在上傳 {len(files)} 張照片並送出訓練（--{model}，目前餘額 {balance:.2f}）…", flush=True)
+    res = run_hf_json(create_cmd)
+    soul_id = (res.get("id") or res.get("soul_id") or res.get("uuid")) if isinstance(res, dict) else None
+    if not soul_id:
+        die(f"soul-id create 回應中找不到 Soul ID：\n{json.dumps(res, ensure_ascii=False)[:800]}")
+    print(f"已送出訓練：soul_id={soul_id}，等待完成（最長 45 分鐘）…", flush=True)
+    w = run([hf_bin(), "soul-id", "wait", soul_id, "--timeout", "45m", "--json"], check=False)
+    wait_txt = (w.stdout or w.stderr).strip()
+    try:
+        wait_res = json.loads(wait_txt)
+    except json.JSONDecodeError:
+        wait_res = {"raw": wait_txt[-600:]}
+    status = str(wait_res.get("status", "")).lower() if isinstance(wait_res, dict) else ""
+    ok = w.returncode == 0 and status not in ("failed", "error", "canceled", "cancelled")
+
+    bal_after = current_balance()
+    spent = round(max(0.0, balance - bal_after), 2)
+    txs = spend_transactions_since(start)
+    ts = now_iso()
+    append_soul_log({
+        "timestamp": ts, "engine": "higgsfield", "action": "soul_train", "alias": alias, "soul_id": soul_id,
+        "model": model, "image_count": len(files), "images_sha256": fp, "status": status or ("ok" if ok else "unknown"),
+        "credits_spent": spent, "balance_after": bal_after, "transactions": txs,
+    })
+    if not ok:
+        die(f"訓練未成功（status={status or '未知'}，已扣 {spent:.2f} credits 並記帳）：\n{json.dumps(wait_res, ensure_ascii=False)[:800]}")
+
+    doc = load_registry()
+    doc.setdefault("souls", {})[alias] = {
+        "id": soul_id, "name": name, "model": model, "note": a.note or "",
+        "trained_at": ts, "image_count": len(files), "images_sha256": fp, "credits_spent": spent,
+    }
+    save_registry(doc)
+    tx_sum = round(-sum(float(t.get("credits") or 0) for t in txs), 2)
+    print(f"\n✅ 訓練完成並登記為 '{alias}'（soul_id={soul_id}）")
+    print(f"實耗 {spent:.2f} credits（前後餘額差）；同期交易紀錄合計 {tx_sum:.2f} credits，共 {len(txs)} 筆；剩餘 {bal_after:.2f}")
+    print(f"記帳：{SOUL_COST_LOG.relative_to(ROOT)}\n")
+    print_soul_test_estimate(alias, doc["souls"][alias], soul_test_models("both"))
+
+
+def cmd_soul_test(a):
+    entry = resolve_soul_entry(a.alias)
+    models = soul_test_models(a.model)
+    if not a.approved:
+        print_soul_test_estimate(a.alias, entry, models)
+        return
+
+    run_dir = SOUL_TESTS_DIR / a.alias / datetime.now().strftime("%Y%m%d-%H%M%S")
+    run_dir.mkdir(parents=True, exist_ok=True)
+    outputs: list[tuple[str, Path]] = []
+    for m in models:
+        job_type = SOUL_MODELS[m]
+        for kind, prompt in SOUL_TEST_PROMPTS:
+            bal_before = current_balance()
+            print(f"生成 {job_type} / {kind}（餘額 {bal_before:.2f}）…", flush=True)
+            res = run_hf_json(["generate", "create", job_type, "--prompt", prompt, *SOUL_TEST_PARAMS,
+                               "--custom-reference-id", entry["id"], "--wait"])
+            urls = extract_result_urls(res)
+            if not urls:
+                die(f"生成完成但找不到結果 URL：\n{json.dumps(res, ensure_ascii=False)[:800]}")
+            m_ext = re.search(r"\.(png|jpg|jpeg|webp)(?:\?|$)", urls[0], re.I)
+            dst = run_dir / f"{m}_{kind}.{m_ext.group(1).lower() if m_ext else 'png'}"
+            urllib.request.urlretrieve(urls[0], str(dst))
+            bal_after = current_balance()
+            spent = round(max(0.0, bal_before - bal_after), 2)
+            append_soul_log({
+                "timestamp": now_iso(), "engine": "higgsfield", "action": "soul_test", "alias": a.alias,
+                "soul_id": entry["id"], "model": job_type, "shot": kind,
+                "job_id": (res.get("id") or res.get("job_id") or "") if isinstance(res, dict) else "",
+                "credits_spent": spent, "balance_after": bal_after, "file": dst.relative_to(ROOT).as_posix(),
+            })
+            outputs.append((f"{m} {kind}", dst))
+            print(f"  → {dst.relative_to(ROOT)}（實耗 {spent:.2f}，剩 {bal_after:.2f}）")
+
+    # 聯絡表：上排訓練照抽樣、下排生成圖
+    cols = max(len(SOUL_TEST_PROMPTS) * len(models), 3)
+    refs_dir = soul_refs_dir(a.alias)
+    refs = [p for p in list_soul_images(refs_dir) if p.suffix.lower() in SOUL_IMAGE_EXT] if refs_dir.is_dir() else []
+    if refs:
+        step = max(1, len(refs) // cols)
+        refs = refs[::step][:cols]
+    montage = ["magick", "montage", "-auto-orient", "-font", "/System/Library/Fonts/STHeiti Medium.ttc"]
+    if refs:
+        for p in refs:
+            montage += ["-label", "訓練照", f"{p}[0]"]
+        montage += ["null:"] * (cols - len(refs))
+    else:
+        print(f"（找不到 {refs_dir.relative_to(ROOT)}/，聯絡表只放生成圖）")
+    for label, p in outputs:
+        montage += ["-label", label, str(p)]
+    sheet = run_dir / "contact_sheet.png"
+    montage += ["-tile", f"{cols}x", "-geometry", "270x480+8+8",
+                "-background", "#18181b", "-fill", "#ffffff", "-pointsize", "20", str(sheet)]
+    run(montage, check=False)
+    if sheet.exists():
+        print(f"\n聯絡表（上排訓練照／下排生成圖）：{sheet.relative_to(ROOT)}")
+    else:
+        print("\n聯絡表產生失敗（ImageMagick montage），生成圖仍在上述資料夾。")
 
 
 def cmd_estimate(a):
@@ -496,6 +823,22 @@ def main():
     md.set_defaults(fn=cmd_models)
 
     sp.add_parser("soul-list", help="列出雲端 Soul ID 與本機註冊表").set_defaults(fn=cmd_soul_list)
+
+    sc = sp.add_parser("soul-create", help="訓練虛擬人 Soul ID（無 --approved 只做零扣點檢查）")
+    sc.add_argument("alias", help="註冊表別名，例如 lucis_main")
+    sc.add_argument("--images", help="照片資料夾（預設 _library/brand/soul_refs/<別名>/）")
+    sc.add_argument("--model", choices=tuple(SOUL_MODELS), default="soul-2")
+    sc.add_argument("--name", help="Higgsfield 上的角色顯示名（預設同別名）")
+    sc.add_argument("--note", help="註冊表說明")
+    sc.add_argument("--approved", action="store_true", help="已獲使用者同意訓練扣點後才可加上")
+    sc.add_argument("--force", action="store_true", help="允許覆蓋已登記別名或重訓同組照片")
+    sc.set_defaults(fn=cmd_soul_create)
+
+    st = sp.add_parser("soul-test", help="以 Soul 試生圖驗證像不像（無 --approved 只估價）")
+    st.add_argument("alias")
+    st.add_argument("--model", choices=(*SOUL_MODELS, "both"), default="both")
+    st.add_argument("--approved", action="store_true", help="已獲使用者確認估價後才可加上")
+    st.set_defaults(fn=cmd_soul_test)
 
     es = sp.add_parser("estimate", help="零扣點估價分鏡表（執行前必跑）")
     es.add_argument("project")

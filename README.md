@@ -147,10 +147,10 @@ python3 -I scripts/archive_project.py projects/2026-12_日常分享限動 --keep
 | `verify <專案> <成片名>` | 接點三視窗重辨識，抓出切字／殘音並輸出 10ms 能量曲線與建議剪點 |
 | `words <專案> <起> <迄>` | 查詢成片區間的逐字時間（對齊動畫／圖卡用） |
 | `align <專案> <成片名>` | 將校對後的 `字幕稿.txt` 對回原始檔逐字時間，產出 `字幕.srt` 與 `逐句時間軸.md` |
-| `subtitle <專案> <來源> <輸出>` | ImageMagick 繪製透明 `PNG32` 描邊＋微陰影字幕並燒錄（超寬自動中止防切字） |
+| `subtitle <專案> <來源> <輸出>` | ImageMagick 繪製透明 `PNG32` 描邊＋微陰影字幕並燒錄（超出安全區寬度或每行字數上限 `max_chars_per_line` 自動中止） |
 | `grid <專案> <成片名> [秒數]` | 抽幀繪製 100px 座標格線、字幕區導線與 macOS Apple Vision 人臉避讓框，方便 9:16 擺放資訊卡與字卡 |
 | `face-safe <專案> <成片名>` | 多幀掃描人臉活動聯集，直接輸出不擋臉的安全擺卡座標區間 |
-| `animate <專案> <來源> <輸出>` | 依 `動畫表.json` 混排疊加透明 ProRes 4444 動畫、圖片資訊卡與 `mode: "cutaway"` 滿版切出畫面 |
+| `animate <專案> <來源> <輸出> [--subtitle]` | 依 `動畫表.json` 混排疊加透明 ProRes 4444 動畫、圖片資訊卡與 `mode: "cutaway"` 滿版切出畫面；`--subtitle` 以無字幕粗剪為來源，疊完直接燒字幕（字幕在最上層、中間檔不進 `05_exports/`） |
 | `sfx <專案> <來源> <輸出>` | 依音效事件表將 `_library/sfx/` 音效精準混入成片（`-c:v copy` 不重編碼視訊） |
 | `extract-frame <專案> <來源> <秒數>` | 抽取無損單幀 PNG（供 Higgsfield 首尾幀橋接） |
 | `music <專案> <來源> <輸出>` | 自動循環／截斷配樂，支援說話側鏈閃避（ducking）與片尾淡出 |
@@ -166,7 +166,7 @@ python3 -I scripts/archive_project.py projects/2026-12_日常分享限動 --keep
 | `timeline_compiler.py` | `from-talkcut`、`lint`（文法與同景別跳切檢查）、`render [--proxy]`（多軌 J/L-Cut 編譯與秒剪預覽）、`qa-strip`、`export-fcpxml`（匯出 DaVinci / FCP） |
 | `remotion_adapter.py` | `resolve-anchors`、`still`（手繪並排對比）、`layout-qa`（DOM 排版自動探針）、`render-overlay`（ProRes 4444 透明層）、`render-subtitles`（逐字動態字幕）、`render-master`（全片合成） |
 | `blender_adapter.py` | `status`、`init-scene`（3D 場景範本）、`still`（低解析預覽＋手繪並排對比＋曝光自檢）、`render`（全域 GPU 鎖＋SHA-256 快取＋MP4／ProRes 4444 透明層）、`select` |
-| `higgsfield_adapter.py` | `status`、`models`、`soul-list`、`estimate`（零扣點官方估價）、`run --approved`（指紋快取＋抽卡上限＋兩段式 Keyframe→Video＋記帳）、`select` |
+| `higgsfield_adapter.py` | `status`、`models`、`soul-list`、`soul-create`（虛擬人 Soul ID 訓練：照片數／解析度／Apple Vision 單一人臉檢查＋防重複＋`--approved` 才扣點＋自動登記）、`soul-test`（每模型 3 張試生圖＋訓練照對照聯絡表）、`estimate`（零扣點官方估價）、`run --approved`（指紋快取＋抽卡上限＋兩段式 Keyframe→Video＋記帳）、`select` |
 | `seam_qa.py` | `check`（四幀接縫圖＋數值曝光檢測）、`exposure`（過曝／發灰／對比量測）、`freeze-check`（異常卡幀／黑洞偵測）、`audit-sfx`（SFX 來源與成片能量稽核） |
 
 ---

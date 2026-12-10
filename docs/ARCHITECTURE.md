@@ -109,6 +109,10 @@ flowchart TB
   1. 以 `fcntl.flock` 實作全域 GPU 鎖（`/tmp/lucis-blender-gpu.lock`），防止併發渲染撐爆 Apple Silicon 統一記憶體；
   2. 輸出採 `transparent: true` → ProRes 4444 透明 `.mov`、`transparent: false` → H.264 `.mp4`，與 `timeline_compiler`／`remotion_adapter` 無縫銜接。
 
+### ADR-08：口播案字幕永遠最後燒錄（`talkcut animate --subtitle`）
+- **背景**：2026-12 案先燒字幕再疊動畫，佐證截圖的半透明暗化遮罩把字幕一起壓暗；改成「無字幕粗剪 → 疊動畫 → 燒字幕」後，`talkcut` 的輸出又只能寫進 `05_exports/`，多出無人審片的中間檔，違反「只有要給使用者審的版本進 `05_exports/`」。
+- **決策**：`talkcut animate <專案> <無字幕粗剪> <輸出> --subtitle` 一次完成：疊完動畫的中間檔放暫存目錄，接著燒 `字幕.srt`，只有含字幕的成片寫入 `05_exports/`；字幕字數與寬度檢查在疊動畫前先跑，不合格不花算圖時間。不帶 `--subtitle` 的 `animate` 與 `subtitle` 行為不變。
+
 ---
 
 ## 5. 如何擴充新的外部引擎適配器

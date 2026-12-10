@@ -8,6 +8,11 @@
 ## [Unreleased]
 
 ### Added
+- **`talkcut.py animate --subtitle`**：以無字幕粗剪為來源，疊完動畫後直接燒 `字幕.srt`，字幕永遠在最上層（動畫的半透明遮罩不再壓暗字幕），中間檔放暫存目錄、不進 `05_exports/`（ADR-08）。
+- **`talkcut.py subtitle` 每行字數檢查**：除了安全區寬度，也依 `edit_config.json` 的 `subtitle.max_chars_per_line` 檢查（全形 1、半形 0.5、空白不計），超限即中止並列出該行；`--subtitle` 模式在疊動畫前先檢查。
+- **Higgsfield 虛擬人 Soul ID 訓練與驗證（`higgsfield_adapter.py soul-create` / `soul-test`）**：
+  - `soul-create`：零扣點檢查照片數（CLI 限 5–20）、短邊 ≥ 960px、沿用 `talkcut.py` Apple Vision 偵測每張恰一張臉，並以別名與「照片集合＋模型」指紋擋下重複訓練；`--approved` 才訓練、`soul-id wait` 等候完成，以前後餘額差＋同期交易紀錄記帳至 `_library/brand/soul_cost_log.jsonl`，自動登記 `soul_ids.json` 並印出試生圖估價。
+  - `soul-test`：以 `custom_reference_id` 對 Soul 2.0／Soul Cinematic 各試生 3 張（9:16／1.5k），輸出至 `_library/brand/soul_tests/` 並拼「訓練照 vs 生成圖」聯絡表。
 - **Blender Headless 3D 免費算圖管線（`scripts/engines/blender_adapter.py` + `scripts/blender/lucis_blender.py` + `docs/vendor-skills/blender/GUIDE.md`）**：
   - 純 Python 標準庫封裝本機 Blender 4.x/5.x（Apple Silicon Metal GPU、AgX 色彩管理），提供 `status`、`init-scene`（內建 `studio_product` / `title_3d` / `camera_orbit` 範本）、`still`（低解析單幀＋手繪並排對比＋自動數值曝光檢測）、`render`（`fcntl` 全域 GPU 排他鎖＋SHA-256 指紋快取防重算＋透明 ProRes 4444 `.mov`／H.264 `.mp4` 雙輸出）與 `select`，無縫銜接 `timeline_compiler.py`、`remotion_adapter.py` 與 `archive_project.py`（新增 `frames/` 中繼清理）。
 - **Remotion DOM 自動排版探針（`LayoutQAProbe` + `qa.mjs` + `remotion_adapter.py layout-qa`）**：在渲染前自動偵測 `[data-qa]` 元素的安全區越界（`OUT`）、容器裁切（`CLIP`）、子文字溢出（`SPILL`）與字卡／字幕互撞（`OVERLAP`），要求 `FAILS 0` 才放行全片合成。
@@ -23,7 +28,11 @@
   - `docs/RADAR.md`：技術雷達與評估帳本，記錄所有評估過的外部專案與決策依據。
 - **常駐啟動上下文預算守門員（`scripts/check_context_budget.py`）**：自動檢查 `CLAUDE.md` 行數／大小、頂層自動發現 Skill 數量與 frontmatter 總量，以及 `scripts/engines/` 索引覆蓋率，防止系統隨規模擴張造成啟動上下文過載。
 
+### Fixed
+- `higgsfield_adapter.py`：`timeline.json` 的 `soul_id` 原以 Soul 模型參數清單（`higgsfield model get`）中沒有的 `soul_id` 傳遞，改為 Soul 模型實際參數 `custom_reference_id`。
+
 ### Changed
+- `talking-head-reel` 技能：字幕與動畫一律以無字幕粗剪為來源、字幕最後燒錄；新增句中短贅詞（0.3 秒內）下刀條件——前後都要有明顯安靜區，切完單獨重辨識，切不乾淨就保留。
 - **外部多包 Skill 漸進揭露重構**：將 14 包重複展開的官方 Remotion Skills 自頂層自動發現區 `.agents/skills/` 收斂至按需參考區 `docs/vendor-skills/remotion/`（由 `vfx-director` 按需載入），常駐啟動 Skill 數立刻由 20 個降至 7 個、啟動成本降回 O(1)。
 - 更新 `CLAUDE.md`、`docs/ARCHITECTURE.md` 與 `README.md`，納入三層漸進揭露預算規範。
 

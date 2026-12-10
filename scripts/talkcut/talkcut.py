@@ -6,8 +6,9 @@
   talkcut.py table <專案>               候選片段中 keep=1 的列 → 04_edit/剪輯表.csv（對齊到影格）
   talkcut.py render <專案> <vNN_描述>   依剪輯表出片 → 05_exports/vNN_描述.mp4
   talkcut.py align <專案> <成片名>      成片逐字時間對齊 04_edit/字幕稿.txt → 字幕.srt、逐句時間軸.md、words.json
-  talkcut.py subtitle <專案> <來源> <輸出>  字幕.srt 燒進來源成片 → 05_exports/<輸出>.mp4
-  talkcut.py animate <專案> <來源> <輸出>   依 04_edit/動畫表.json 疊上透明動畫／圖片資訊卡或 cutaway B-roll → 05_exports/<輸出>.mp4
+  talkcut.py subtitle <專案> <來源> <輸出>  字幕.srt 燒進來源成片 → 05_exports/<輸出>.mp4（檢查安全區寬度與每行字數上限）
+  talkcut.py animate <專案> <來源> <輸出> [--subtitle]  依 04_edit/動畫表.json 疊上透明動畫／圖片資訊卡或 cutaway B-roll → 05_exports/<輸出>.mp4
+                                         --subtitle：來源用無字幕粗剪，疊完動畫直接燒字幕，中間檔不進 05_exports
   talkcut.py sfx <專案> <來源> <輸出> [--plan 路徑]  依音效事件表混入 _library/sfx/ 音效（不動視訊軌）→ 05_exports/<輸出>.mp4
   talkcut.py music <專案> <來源> <輸出>     依 edit_config.json 的 music 疊上配樂（支援 ducking）→ 05_exports/<輸出>.mp4
   talkcut.py extract-frame <專案> <成片或原始檔名> <秒數> [--out 路徑]  抽無損單幀 PNG（供 Higgsfield 首尾幀橋接）
@@ -706,19 +707,35 @@ def cmd_verify(p, name, table=None):
 
 
 # ---------- subtitle ----------
-def cmd_subtitle(p, src_name, out_name):
-    """把 04_edit/字幕.srt 燒進 05_exports/<src>.mp4 → 05_exports/<out>.mp4。"""
-    cfg = config(p)
-    o, st = cfg["output"], cfg["subtitle"]
-    src, out = p / "05_exports" / f"{src_name}.mp4", p / "05_exports" / f"{out_name}.mp4"
-    if out.exists():
-        sys.exit(f"{out} 已存在，換新版本號")
+def line_chars(s):
+    """字幕一行的字數：全形字元算 1、半形字元算 0.5，空白不算。"""
+    return sum(0 if c.isspace() else (0.5 if ord(c) < 0x2E80 else 1) for c in s)
+
+
+def subtitle_cues(p, st):
+    """讀 04_edit/字幕.srt → [(起, 迄, [行…])]，並檢查每行字數上限（subtitle.max_chars_per_line）。"""
     blocks = (p / "04_edit" / "字幕.srt").read_text(encoding="utf-8").strip().split("\n\n")
     cues = []
     for b in blocks:
         ln = b.splitlines()
         a, e = [sum(float(x) * m for x, m in zip(t.replace(",", ".").split(":"), (3600, 60, 1))) for t in ln[1].split(" --> ")]
         cues.append((a, e, ln[2:]))
+    max_chars = st.get("max_chars_per_line")
+    if max_chars:
+        too_long = [f"{line}（{line_chars(line):g} 字）" for _, _, lines in cues for line in lines if line_chars(line) > max_chars]
+        if too_long:
+            sys.exit(f"超過每行 {max_chars} 字上限，未出片，請改 字幕稿.txt 斷行後重跑 align：" + "、".join(too_long))
+    return cues
+
+
+def cmd_subtitle(p, src_name, out_name, src=None):
+    """把 04_edit/字幕.srt 燒進 05_exports/<src>.mp4（或指定的 src 路徑）→ 05_exports/<out>.mp4。"""
+    cfg = config(p)
+    o, st = cfg["output"], cfg["subtitle"]
+    src, out = src or p / "05_exports" / f"{src_name}.mp4", p / "05_exports" / f"{out_name}.mp4"
+    if out.exists():
+        sys.exit(f"{out} 已存在，換新版本號")
+    cues = subtitle_cues(p, st)
     W = st["box_right"] - st["box_left"]
     lh = round(st["size_px"] * st["line_height"])
     shadow = st.get("shadow", False)
@@ -788,12 +805,18 @@ def pos_expr(val, axis):
     return str(val)
 
 
-def cmd_animate(p, src_name, out_name):
-    """依 04_edit/動畫表.json 疊上透明動畫（如 HyperFrames ProRes 4444 MOV）或圖片資訊卡（PNG/JPG/WebP）。"""
+def cmd_animate(p, src_name, out_name, burn_sub=False):
+    """依 04_edit/動畫表.json 疊上透明動畫（如 HyperFrames ProRes 4444 MOV）或圖片資訊卡（PNG/JPG/WebP）。
+    burn_sub：疊完動畫的中間檔放暫存目錄，接著燒 04_edit/字幕.srt，只有含字幕的成片進 05_exports
+    （字幕永遠在動畫之上，半透明遮罩不會壓暗字幕）。"""
     o = config(p)["output"]
     src, out = p / "05_exports" / f"{src_name}.mp4", p / "05_exports" / f"{out_name}.mp4"
     if out.exists():
         sys.exit(f"{out} 已存在，換新版本號")
+    if burn_sub:
+        if not (p / "04_edit" / "字幕.srt").exists():
+            sys.exit("--subtitle 需要 04_edit/字幕.srt，先跑 align")
+        subtitle_cues(p, config(p)["subtitle"])  # 先檢查字數，不合格就不花時間疊動畫
     items = json.loads((p / "04_edit" / "動畫表.json").read_text(encoding="utf-8")).get("items", [])
     if not items:
         sys.exit("04_edit/動畫表.json 沒有項目")
@@ -842,11 +865,19 @@ def cmd_animate(p, src_name, out_name):
         last = f"v{i}"
         kind = "切出畫面" if mode == "cutaway" else ("圖卡" if is_img else "動畫")
         print(f"  [{kind}] {s:7.2f}s–{s + d:7.2f}s  ({x},{y})  {it['file']}")
+    encode = lambda dst: run(["ffmpeg", "-n", "-v", "error", *inputs, "-filter_complex", ";".join(chain), "-map", f"[{last}]",
+                              "-map", "0:a", "-c:v", o["vcodec"], "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p",
+                              "-r", str(o["fps"]), "-c:a", "copy", "-movflags", "+faststart", str(dst)])
+    if burn_sub:
+        with tempfile.TemporaryDirectory(prefix="talkcut-anim-") as tmp:
+            mid = Path(tmp) / "animated.mp4"
+            encode(mid)
+            print(f"動畫已疊上（{len(items)} 個疊加項目，中間檔放暫存目錄），接著燒字幕")
+            cmd_subtitle(p, None, out_name, src=mid)
+        return
     part = out.with_name(out.stem + ".part.mp4")
     part.unlink(missing_ok=True)
-    run(["ffmpeg", "-n", "-v", "error", *inputs, "-filter_complex", ";".join(chain), "-map", f"[{last}]", "-map", "0:a",
-         "-c:v", o["vcodec"], "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p", "-r", str(o["fps"]),
-         "-c:a", "copy", "-movflags", "+faststart", str(part)])
+    encode(part)
     part.rename(out)
     print(f"完成 {out}（{duration(out):.2f}s，{len(items)} 個疊加項目）")
 
@@ -1189,7 +1220,10 @@ def main():
     elif a[0] in ("subtitle", "animate", "music"):
         if len(a) < 4:
             sys.exit(f"{a[0]} 需要來源與輸出名稱，例如 v07_xxx v08_yyy")
-        {"subtitle": cmd_subtitle, "animate": cmd_animate, "music": cmd_music}[a[0]](p, a[2], a[3])
+        if a[0] == "animate":
+            cmd_animate(p, a[2], a[3], burn_sub="--subtitle" in a)
+        else:
+            {"subtitle": cmd_subtitle, "music": cmd_music}[a[0]](p, a[2], a[3])
     else:
         {"transcribe": cmd_transcribe, "islands": cmd_islands, "table": cmd_table}[a[0]](p)
 
