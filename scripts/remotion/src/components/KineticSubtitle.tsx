@@ -25,7 +25,7 @@ export interface KineticSubtitleProps {
   accentColor?: string;
   baseColor?: string;
   highlightWords?: string[];
-  styleMode?: "pop" | "neon" | "clean";
+  styleMode?: "pop" | "neon" | "clean" | "static";
   qa?: boolean;
 }
 
@@ -47,6 +47,36 @@ export const KineticSubtitle: React.FC<KineticSubtitleProps> = ({
 
   const activeCue = cues.find((c) => now >= c.start && now <= c.end);
   if (!activeCue) return <LayoutQAProbe enabled={qa} />;
+
+  // static：對應 talkcut 燒錄的靜態字幕（字幕稿校正後的整句文字，`|` 換行，無逐字動畫）
+  if (styleMode === "static") {
+    return (
+      <AbsoluteFill style={{ pointerEvents: "none" }}>
+        <div
+          data-qa="kinetic-subtitle"
+          style={{
+            position: "absolute",
+            top: topY,
+            left: (1080 - boxWidth) / 2,
+            width: boxWidth,
+            fontFamily: '"Heiti TC", "PingFang TC", "Noto Sans TC", sans-serif',
+            fontWeight: 500,
+            fontSize,
+            lineHeight: 1.3,
+            whiteSpace: "pre-line",
+            textAlign: "center",
+            color: baseColor,
+            WebkitTextStroke: "6px #000000",
+            paintOrder: "stroke fill",
+            textShadow: "0 3px 8px rgba(0,0,0,0.6)",
+          }}
+        >
+          {activeCue.text.replace(/\|/g, "\n")}
+        </div>
+        <LayoutQAProbe enabled={qa} />
+      </AbsoluteFill>
+    );
+  }
 
   const cueWords = words.filter((w) => w.cue_index === activeCue.index);
   const cueInFrame = Math.max(0, Math.round((now - activeCue.start) * fps));

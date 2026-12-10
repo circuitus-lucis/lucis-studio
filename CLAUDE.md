@@ -27,6 +27,7 @@ AI Agent 原生的宣告式本地影音剪輯工作台（IG Reels、Stories、Sh
 - 已發布的專案清理後整包移到 `_archive/`，資料夾名稱不變；清理的留刪原則見 talking-head-reel skill「發布後收尾」與 `archive_project.py`。
 - 跨專案共用的素材（配樂、SFX 索引 `_library/sfx/index.tsv`、Soul IDs `_library/brand/soul_ids.json`、B-roll、字型、LUT、片頭片尾、品牌）放 `_library/`，專案內只引用、不複製。
 - 可重複使用的處理流程寫成 `scripts/` 裡的腳本，不要每次重打一長串 ffmpeg。開案建架構用 `scripts/init_project.py`，發布後清理封存用 `scripts/archive_project.py`，口播剪輯用 `scripts/talkcut/talkcut.py`，多軌多分鏡／手繪分鏡／Remotion／Blender／Higgsfield 調度用 `scripts/engines/` 下的適配器，輕量 HTML 動畫用 `scripts/hyperframes/`，SVG 場景用 `scripts/svgreel/svgreel.py`。
+- **產品與決策脈絡**：動功能前先讀 [docs/PRODUCT.md](docs/PRODUCT.md)；較大功能先寫 `docs/plans/`；決定與教訓記 [docs/WORKLOG.md](docs/WORKLOG.md)。這兩檔僅本機、已列 `.gitignore`，不可入庫。
 - **系統架構與 Schema 規格文件**：需要修改引擎、新增適配器或查詢 `timeline.json` / `media_catalog.json` / `words.json` / `beats.json` 完整欄位契約時，請查閱 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 與 [docs/SPEC.md](docs/SPEC.md)（平時日常剪片按需查閱即可）。
 
 ## 剪輯流程

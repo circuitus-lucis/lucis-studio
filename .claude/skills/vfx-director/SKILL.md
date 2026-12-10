@@ -36,6 +36,7 @@ description: Lucis Studio 多引擎誇張特效中控調度技能：引擎路由
    python3 -I scripts/engines/remotion_adapter.py layout-qa <專案> --master
    ```
    過關後才跑 `render-overlay`（透明 ProRes 4444 `.mov`）或 `render-master`（全片合成）。
+   調整疊加層的位置、時間或字幕時，先開 `python3 -I scripts/engines/remotion_adapter.py studio <專案>` 即時預覽（改規格檔畫面自動更新），定案才匯出。
 4. **誇張動態字幕**：先確認 `04_edit/words.json` 已由 `talkcut align` 產生，再透過 `render-subtitles` 輸出透明字幕軌，或於 `timeline.json` 開啟 `kinetic_subtitles.enabled: true` 由 Master 一次合成。
 
 ## 2b. Blender 3D Headless 工作流（免費物理光影與立體 CG 主力）

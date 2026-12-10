@@ -280,7 +280,7 @@ def cmd_from_talkcut(a):
     if not dst.is_absolute():
         dst = proj / dst
     dst.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"已轉出多軌時間軸：{dst.relative_to(proj)}（V1 {len(v1_clips)} 鏡、V2 {len(v2_clips)}、V3 {len(v3_clips)}、A1 {len(a1_clips)} 段）")
+    print(f"已轉出多軌時間軸：{dst.relative_to(proj) if dst.is_relative_to(proj) else dst}（V1 {len(v1_clips)} 鏡、V2 {len(v2_clips)}、V3 {len(v3_clips)}、A1 {len(a1_clips)} 段）")
 
 
 # ---------- lint ----------

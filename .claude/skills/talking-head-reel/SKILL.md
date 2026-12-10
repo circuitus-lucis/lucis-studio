@@ -62,6 +62,7 @@ description: 把使用者自拍的口播素材（16:9 或 9:16 的 MOV/MP4，畫
 - **9:16 找擺放位置**：先跑 `talkcut face-safe <專案> <成片名>`（多幀 Apple Vision 人臉聯集安全區）與 `talkcut grid <專案> <成片名> [秒數]`（100px 座標格線＋字幕框＋人臉避讓框），實際看圖確認人臉、頭肩與空白區，確保資訊卡與特效字卡**不遮臉、不壓字幕、不出安全區**。造型與對齊基準依該專案 `_profiles/<profile>/profile.md`（例如 `story-9x16` 採直角微陰影、右上／左右對稱，不做黃字 CTA）。
 - **圖片資訊卡**（PNG/JPG/WebP，保留去背與異形輪廓）：直接寫進 `04_edit/動畫表.json`（填 `file`, `start`, `duration`, `x`, `y`, `width`, `fade`），不需跑 HyperFrames。若先用 ImageMagick 產生中繼 PNG（如加微陰影或文字膠囊），**必須先看圖確認透明通道正常**再進 `talkcut animate`。
 - **特效字卡／概念動畫**（HyperFrames）：每段一個專案放 `02_graphics/animNN_描述/`，從對應分線的 `_profiles/<profile>/overlay_template.html` 起手；時間用 `talkcut words <專案> <起> <迄>` 查。`hyperframes init` 產生的通用 `CLAUDE.md`／`AGENTS.md` 建好即刪；跑 `hyperframes check --json` 後用 `hyperframes render --format mov` 輸出透明 ProRes 4444，寫進 `04_edit/動畫表.json`。
+- **來回調整先看即時預覽**：資訊卡／動畫的時間與順序還在調時，開 `python3 -I scripts/engines/remotion_adapter.py studio <專案>`（口播案免 `timeline.json`），改 `動畫表.json` 或重算動畫後畫面自動更新；使用者在 Studio 確認後才匯出。限制：圖片資訊卡的 `x`／`y`／`width` 預覽尚未對應，位置仍以 `talkcut grid` 與抽幀為準。
 - 統一跑 `talkcut animate <專案> <無字幕粗剪> <輸出> --subtitle` 合成：先疊動畫、最後燒字幕，字幕永遠在最上層（動畫的半透明遮罩不會壓暗字幕），中間檔留在暫存目錄、不進 `05_exports/`。同一份 `動畫表.json` 可混排圖片資訊卡與 `.mov` 透明動畫。
 - 完成條件：每張資訊卡與每段動畫的關鍵時點都抽幀看圖確認，落在對應口白且構圖乾淨。
 

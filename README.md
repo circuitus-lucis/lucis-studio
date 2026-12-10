@@ -76,6 +76,9 @@ lucis-studio/
 ├── CLAUDE.md                        # 工作台憲法、開案／點數／收尾閘口與 Release Note 紀律
 ├── CHANGELOG.md                     # 版本更新紀錄（Keep a Changelog）
 ├── docs/
+│   ├── PRODUCT.md                   # 為誰做、要解決什麼、需求與驗收標準（僅本機，不入庫）
+│   ├── plans/                       # 較大功能動工前的計畫：範圍、驗收、不做什麼、未決問題
+│   ├── WORKLOG.md                   # 決策與教訓的日期紀錄（僅本機，不入庫）
 │   ├── ARCHITECTURE.md              # 系統五層中控架構、雙入口流程、ADR 與漸進揭露設計
 │   ├── SPEC.md                      # 所有宣告式規格 Schema（timeline.json 等）與安全契約
 │   ├── CAPABILITIES.tsv             # 全 Studio 單行能力總表（O(1) 查詢入口）
@@ -164,7 +167,7 @@ python3 -I scripts/archive_project.py projects/2026-12_日常分享限動 --keep
 | `storyboard_prep.py` | `prep`（單格紙本手繪轉正＋去陰影線稿淨化＋`storyboard.md`）、`animatic`（免費動態分鏡草稿） |
 | `beat_detect.py` | `analyze`（配樂 BPM、拍點、重拍與瞬態能量曲線 → `beats.json`） |
 | `timeline_compiler.py` | `from-talkcut`、`lint`（文法與同景別跳切檢查）、`render [--proxy]`（多軌 J/L-Cut 編譯與秒剪預覽）、`qa-strip`、`export-fcpxml`（匯出 DaVinci / FCP） |
-| `remotion_adapter.py` | `resolve-anchors`、`still`（手繪並排對比）、`layout-qa`（DOM 排版自動探針）、`render-overlay`（ProRes 4444 透明層）、`render-subtitles`（逐字動態字幕）、`render-master`（全片合成） |
+| `remotion_adapter.py` | `resolve-anchors`、`still`（手繪並排對比）、`layout-qa`（DOM 排版自動探針）、`render-overlay`（ProRes 4444 透明層）、`render-subtitles`（逐字動態字幕）、`render-master`（全片合成）、`studio`（Remotion Studio 即時預覽各層，改規格檔自動更新，不匯出） |
 | `blender_adapter.py` | `status`、`init-scene`（3D 場景範本）、`still`（低解析預覽＋手繪並排對比＋曝光自檢）、`render`（全域 GPU 鎖＋SHA-256 快取＋MP4／ProRes 4444 透明層）、`select` |
 | `higgsfield_adapter.py` | `status`、`models`、`soul-list`、`soul-create`（虛擬人 Soul ID 訓練：照片數／解析度／Apple Vision 單一人臉檢查＋防重複＋`--approved` 才扣點＋自動登記）、`soul-test`（每模型 3 張試生圖＋訓練照對照聯絡表）、`estimate`（零扣點官方估價）、`run --approved`（指紋快取＋抽卡上限＋兩段式 Keyframe→Video＋記帳）、`select` |
 | `seam_qa.py` | `check`（四幀接縫圖＋數值曝光檢測）、`exposure`（過曝／發灰／對比量測）、`freeze-check`（異常卡幀／黑洞偵測）、`audit-sfx`（SFX 來源與成片能量稽核） |

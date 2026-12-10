@@ -29,10 +29,11 @@ export interface MasterCompositionProps {
     cues: CueItem[];
     words: WordItem[];
     topY?: number;
+    boxWidth?: number;
     fontSize?: number;
     accentColor?: string;
     highlightWords?: string[];
-    styleMode?: "pop" | "neon" | "clean";
+    styleMode?: "pop" | "neon" | "clean" | "static";
   };
   qa?: boolean;
 }
@@ -119,6 +120,7 @@ export const MasterComposition: React.FC<MasterCompositionProps> = ({
           cues={subtitles.cues}
           words={subtitles.words}
           topY={subtitles.topY}
+          boxWidth={subtitles.boxWidth}
           fontSize={subtitles.fontSize}
           accentColor={subtitles.accentColor}
           highlightWords={subtitles.highlightWords}

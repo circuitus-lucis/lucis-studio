@@ -14,8 +14,11 @@
       啟動本機唯讀靜態檔伺服器（支援 Range 串流，不複製 00_raw），由 Remotion MasterComposition 全片合成 MP4。
   remotion_adapter.py layout-qa <專案> [--gen <id> | --subtitles | --master] [--frames 15,45]
       啟動 DOM 排版自動探針（OUT 安全區越界／CLIP 裁切／SPILL 溢出／OVERLAP 重疊），強制 0 誤報才放行全片渲染。
+  remotion_adapter.py studio <專案> [--timeline 04_edit/timeline.json] [--port 3123] [--open]
+      開 Remotion Studio 即時預覽全片各層（不匯出、不寫入專案）；沒有 timeline.json 的口播案自動由 剪輯表.csv 推導。
+      執行期間監看 04_edit/ 的規格檔，一有變動就重組 props，Studio 畫面自動更新。
 """
-import argparse, http.server, json, mimetypes, os, re, socketserver, subprocess, sys, tempfile, threading
+import argparse, hashlib, http.server, json, mimetypes, os, re, socketserver, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -64,10 +67,11 @@ def media_duration(path: Path) -> float:
 
 
 # ---------- Range-aware local read-only HTTP server for Remotion ----------
-def start_asset_server(proj: Path):
-    """在 127.0.0.1 隨機埠啟動唯讀檔案伺服器（支援 /proj/* 與 /lib/* 及 HTTP Range），供 Remotion 零複製串流素材。"""
+def start_asset_server(proj: Path, cache: Path | None = None):
+    """在 127.0.0.1 隨機埠啟動唯讀檔案伺服器（支援 /proj/*、/lib/*、選用的 /cache/* 及 HTTP Range），供 Remotion 零複製串流素材。"""
     proj_root = proj.resolve()
     lib_root = (ROOT / "_library").resolve()
+    cache_root = cache.resolve() if cache else None
 
     class RangeHandler(http.server.BaseHTTPRequestHandler):
         def log_message(self, format, *args):
@@ -81,6 +85,9 @@ def start_asset_server(proj: Path):
             if rel.startswith("/lib/"):
                 cand = (lib_root / rel[len("/lib/"):]).resolve()
                 return cand if cand.is_relative_to(lib_root) and cand.is_file() else None
+            if cache_root and rel.startswith("/cache/"):
+                cand = (cache_root / rel[len("/cache/"):]).resolve()
+                return cand if cand.is_relative_to(cache_root) and cand.is_file() else None
             return None
 
         def do_HEAD(self):
@@ -340,6 +347,180 @@ def cmd_render_subtitles(a):
     print(f"完成誇張動態字幕軌：{out.relative_to(proj)}（{props['durationSec']:.2f}s，style={a.style}）")
 
 
+# ---------- render-master / studio 共用：timeline.json → MasterComposition props ----------
+def video_codec(path: Path) -> str:
+    r = run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name",
+             "-of", "csv=p=0", str(path)], check=False)
+    return r.stdout.strip()
+
+
+def preview_proxy(src: Path, cache: Path) -> Path:
+    """瀏覽器解不了 ProRes 4444：把透明疊加層轉成帶 alpha 的 VP9 WebM 預覽檔（依來源大小與修改時間快取於暫存目錄）。"""
+    st = src.stat()
+    key = hashlib.sha256(f"{src}:{st.st_size}:{int(st.st_mtime)}".encode()).hexdigest()[:12]
+    out = cache / f"{src.stem}_{key}.webm"
+    if out.exists():
+        return out
+    part = cache / f"{src.stem}_{key}.part.webm"
+    part.unlink(missing_ok=True)
+    r = run(["ffmpeg", "-n", "-v", "error", "-i", str(src), "-an", "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p",
+             "-auto-alt-ref", "0", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "0", "-crf", "34", str(part)],
+            check=False)
+    if r.returncode != 0:
+        die(f"預覽檔轉檔失敗：{src}\n{r.stderr}")
+    part.rename(out)
+    return out
+
+
+def build_master_props(proj: Path, doc: dict, base_url: str, preview_cache: Path | None = None) -> dict:
+    """把 timeline.json 組成 MasterComposition 的 props。preview_cache 有值時為 Studio 預覽模式：
+    缺素材只警告並略過、ProRes 透明疊加層改走 WebM 預覽檔。"""
+    fps = int((doc.get("output") or {}).get("fps", 30))
+    video_clips, overlay_clips, audio_clips = [], [], []
+    total = 0.0
+
+    def pick_src(clip: dict) -> Path | None:
+        if clip.get("source"):
+            p = Path(clip["source"])
+            return p if p.is_absolute() else (proj / p if (proj / p).exists() else ROOT / p)
+        gid = clip.get("generator_ref")
+        if gid:
+            g = (doc.get("generators") or {}).get(gid, {})
+            if g.get("rendered_file"):
+                return proj / g["rendered_file"]
+            for tk in reversed(g.get("takes", [])):
+                if tk.get("status") == "selected" and tk.get("file"):
+                    return proj / tk["file"]
+        return None
+
+    for tr in doc.get("video_tracks", []):
+        is_ov = tr.get("id", "").startswith("V3") or tr.get("type") == "overlay"
+        for c in tr.get("clips", []):
+            ts = float(c.get("timeline_start", 0.0))
+            gid = c.get("generator_ref")
+            gen = (doc.get("generators") or {}).get(gid) if gid else None
+            # 支援直接內聯 Remotion OverlayCard 元件，無需先算中繼 .mov
+            if is_ov and gen and gen.get("engine") == "remotion" and not gen.get("rendered_file") and gen.get("composition") == "StatBurst3D":
+                dur = float(c.get("duration", gen.get("duration", 3.0)))
+                overlay_clips.append({
+                    "id": c.get("id", gid),
+                    "timeline_start": ts,
+                    "duration": dur,
+                    "cardProps": gen.get("props") or {},
+                })
+                total = max(total, ts + dur)
+                continue
+            src = pick_src(c)
+            if not src or not src.exists():
+                if preview_cache:
+                    print(f"預覽略過（找不到素材）：{c.get('id', '')} {c.get('source') or gid or ''}", flush=True)
+                    continue
+                die(f"MasterComposition 找不到素材：{c}")
+            sp = float(c.get("speed", 1.0)) or 1.0
+            if "duration" in c and c["duration"] is not None:
+                dur = float(c["duration"])
+            elif "in" in c and "out" in c:
+                dur = (float(c["out"]) - float(c["in"])) / sp
+            else:
+                dur = media_duration(src) / sp
+            url = to_asset_url(base_url, proj, str(src))
+            if preview_cache and is_ov and src.suffix.lower() == ".mov" and video_codec(src) == "prores":
+                url = f"{base_url}/cache/{preview_proxy(src, preview_cache).name}"
+            if preview_cache and is_ov and any(k in c for k in ("x", "y", "width")):
+                print(f"預覽注意：{c.get('id', '')} 的 x／y／width 定位尚未支援，會以滿版置中顯示", flush=True)
+            item = {
+                "id": c.get("id", src.stem),
+                "url": url,
+                "isImage": src.suffix.lower() in IMAGE_EXT,
+                "timeline_start": ts,
+                "duration": dur,
+                "in": float(c.get("in", 0.0)),
+                "speed": sp,
+                "shake": float(c.get("shake", 0.0)),
+                "zoom_punch": float(c.get("zoom_punch", 0.0)),
+                "glitch": bool(c.get("glitch", False)),
+            }
+            (overlay_clips if is_ov else video_clips).append(item)
+            total = max(total, ts + dur)
+
+    for tr in doc.get("audio_tracks", []):
+        ttype = tr.get("type", "")
+        if ttype == "music" and tr.get("file"):
+            mf = (proj / tr["file"]) if (proj / tr["file"]).exists() else (ROOT / tr["file"])
+            if mf.exists():
+                vol = 10 ** (float(tr.get("volume_db", -20.0)) / 20.0)
+                audio_clips.append({
+                    "id": tr.get("id", "music"),
+                    "url": to_asset_url(base_url, proj, str(mf)),
+                    "timeline_start": 0.0,
+                    "duration": max(1.0, total),
+                    "volume": round(vol, 4),
+                })
+            continue
+        for idx, c in enumerate(tr.get("clips", []), 1):
+            sf = None
+            if c.get("source") or c.get("file"):
+                rel = c.get("source") or c.get("file")
+                sf = (proj / rel) if (proj / rel).exists() else (ROOT / rel)
+            if not sf or not sf.exists():
+                continue
+            sp = float(c.get("speed", 1.0)) or 1.0
+            dur = float(c["duration"]) if c.get("duration") else (
+                (float(c["out"]) - float(c["in"])) / sp if "in" in c and "out" in c else media_duration(sf) / sp
+            )
+            vol = 10 ** (float(c.get("volume_db", 0.0)) / 20.0)
+            audio_clips.append({
+                "id": c.get("id", f"aud_{idx}"),
+                "url": to_asset_url(base_url, proj, str(sf)),
+                "timeline_start": float(c.get("timeline_start", 0.0)),
+                "duration": dur,
+                "in": float(c.get("in", 0.0)),
+                "speed": sp,
+                "volume": round(vol, 4),
+            })
+            total = max(total, float(c.get("timeline_start", 0.0)) + dur)
+
+    sub_cfg = doc.get("kinetic_subtitles") or {}
+    wp = proj / "04_edit" / "words.json"
+    subtitles = {"enabled": False, "cues": [], "words": []}
+    if sub_cfg.get("enabled") and wp.exists():
+        wd = json.loads(wp.read_text(encoding="utf-8"))
+        subtitles = {
+            "enabled": True,
+            "cues": wd.get("cues", []),
+            "words": wd.get("words", []),
+            "topY": sub_cfg.get("top_y", 1380),
+            "fontSize": sub_cfg.get("font_size", 56),
+            "accentColor": sub_cfg.get("accent_color", "#FFD84D"),
+            "highlightWords": sub_cfg.get("highlight_words", []),
+            "styleMode": sub_cfg.get("style", "pop"),
+        }
+    elif preview_cache and wp.exists():
+        # 口播案的成片字幕是 talkcut 燒的靜態字幕：預覽照 字幕稿 校正後的文字與 edit_config 的位置字級顯示
+        ec = proj / "04_edit" / "edit_config.json"
+        sc = (json.loads(ec.read_text(encoding="utf-8")).get("subtitle") or {}) if ec.exists() else {}
+        subtitles = {
+            "enabled": True,
+            "cues": json.loads(wp.read_text(encoding="utf-8")).get("cues", []),
+            "words": [],
+            "topY": sc.get("top_y", 1380),
+            "fontSize": sc.get("size_px", 56),
+            "styleMode": "static",
+        }
+        if "box_left" in sc and "box_right" in sc:
+            subtitles["boxWidth"] = sc["box_right"] - sc["box_left"]
+
+    props = {
+        "fps": fps,
+        "durationSec": max(0.5, round(total, 3)),
+        "videoClips": video_clips,
+        "overlayClips": overlay_clips,
+        "audioClips": audio_clips,
+        "subtitles": subtitles,
+    }
+    return props
+
+
 # ---------- render-master ----------
 def cmd_render_master(a):
     cli = ensure_remotion_installed()
@@ -351,131 +532,10 @@ def cmd_render_master(a):
     if out.exists():
         die(f"{out} 已存在，請換新版本號（不覆蓋舊版）")
 
-    o = doc.get("output", {})
-    fps = int(o.get("fps", 30))
     srv, base_url = start_asset_server(proj)
 
     try:
-        video_clips, overlay_clips, audio_clips = [], [], []
-        total = 0.0
-
-        def pick_src(clip: dict) -> Path | None:
-            if clip.get("source"):
-                p = Path(clip["source"])
-                return p if p.is_absolute() else (proj / p if (proj / p).exists() else ROOT / p)
-            gid = clip.get("generator_ref")
-            if gid:
-                g = (doc.get("generators") or {}).get(gid, {})
-                if g.get("rendered_file"):
-                    return proj / g["rendered_file"]
-                for tk in reversed(g.get("takes", [])):
-                    if tk.get("status") == "selected" and tk.get("file"):
-                        return proj / tk["file"]
-            return None
-
-        for tr in doc.get("video_tracks", []):
-            is_ov = tr.get("id", "").startswith("V3") or tr.get("type") == "overlay"
-            for c in tr.get("clips", []):
-                ts = float(c.get("timeline_start", 0.0))
-                gid = c.get("generator_ref")
-                gen = (doc.get("generators") or {}).get(gid) if gid else None
-                # 支援直接內聯 Remotion OverlayCard 元件，無需先算中繼 .mov
-                if is_ov and gen and gen.get("engine") == "remotion" and not gen.get("rendered_file") and gen.get("composition") == "StatBurst3D":
-                    dur = float(c.get("duration", gen.get("duration", 3.0)))
-                    overlay_clips.append({
-                        "id": c.get("id", gid),
-                        "timeline_start": ts,
-                        "duration": dur,
-                        "cardProps": gen.get("props") or {},
-                    })
-                    total = max(total, ts + dur)
-                    continue
-                src = pick_src(c)
-                if not src or not src.exists():
-                    die(f"MasterComposition 找不到素材：{c}")
-                sp = float(c.get("speed", 1.0)) or 1.0
-                if "duration" in c and c["duration"] is not None:
-                    dur = float(c["duration"])
-                elif "in" in c and "out" in c:
-                    dur = (float(c["out"]) - float(c["in"])) / sp
-                else:
-                    dur = media_duration(src) / sp
-                item = {
-                    "id": c.get("id", src.stem),
-                    "url": to_asset_url(base_url, proj, str(src)),
-                    "isImage": src.suffix.lower() in IMAGE_EXT,
-                    "timeline_start": ts,
-                    "duration": dur,
-                    "in": float(c.get("in", 0.0)),
-                    "speed": sp,
-                    "shake": float(c.get("shake", 0.0)),
-                    "zoom_punch": float(c.get("zoom_punch", 0.0)),
-                    "glitch": bool(c.get("glitch", False)),
-                }
-                (overlay_clips if is_ov else video_clips).append(item)
-                total = max(total, ts + dur)
-
-        for tr in doc.get("audio_tracks", []):
-            ttype = tr.get("type", "")
-            if ttype == "music" and tr.get("file"):
-                mf = (proj / tr["file"]) if (proj / tr["file"]).exists() else (ROOT / tr["file"])
-                if mf.exists():
-                    vol = 10 ** (float(tr.get("volume_db", -20.0)) / 20.0)
-                    audio_clips.append({
-                        "id": tr.get("id", "music"),
-                        "url": to_asset_url(base_url, proj, str(mf)),
-                        "timeline_start": 0.0,
-                        "duration": max(1.0, total),
-                        "volume": round(vol, 4),
-                    })
-                continue
-            for idx, c in enumerate(tr.get("clips", []), 1):
-                sf = None
-                if c.get("source") or c.get("file"):
-                    rel = c.get("source") or c.get("file")
-                    sf = (proj / rel) if (proj / rel).exists() else (ROOT / rel)
-                if not sf or not sf.exists():
-                    continue
-                sp = float(c.get("speed", 1.0)) or 1.0
-                dur = float(c["duration"]) if c.get("duration") else (
-                    (float(c["out"]) - float(c["in"])) / sp if "in" in c and "out" in c else media_duration(sf) / sp
-                )
-                vol = 10 ** (float(c.get("volume_db", 0.0)) / 20.0)
-                audio_clips.append({
-                    "id": c.get("id", f"aud_{idx}"),
-                    "url": to_asset_url(base_url, proj, str(sf)),
-                    "timeline_start": float(c.get("timeline_start", 0.0)),
-                    "duration": dur,
-                    "in": float(c.get("in", 0.0)),
-                    "speed": sp,
-                    "volume": round(vol, 4),
-                })
-                total = max(total, float(c.get("timeline_start", 0.0)) + dur)
-
-        sub_cfg = doc.get("kinetic_subtitles") or {}
-        wp = proj / "04_edit" / "words.json"
-        subtitles = {"enabled": False, "cues": [], "words": []}
-        if sub_cfg.get("enabled") and wp.exists():
-            wd = json.loads(wp.read_text(encoding="utf-8"))
-            subtitles = {
-                "enabled": True,
-                "cues": wd.get("cues", []),
-                "words": wd.get("words", []),
-                "topY": sub_cfg.get("top_y", 1380),
-                "fontSize": sub_cfg.get("font_size", 56),
-                "accentColor": sub_cfg.get("accent_color", "#FFD84D"),
-                "highlightWords": sub_cfg.get("highlight_words", []),
-                "styleMode": sub_cfg.get("style", "pop"),
-            }
-
-        props = {
-            "fps": fps,
-            "durationSec": max(0.5, round(total, 3)),
-            "videoClips": video_clips,
-            "overlayClips": overlay_clips,
-            "audioClips": audio_clips,
-            "subtitles": subtitles,
-        }
+        props = build_master_props(proj, doc, base_url)
         part = out.with_name(out.stem + ".part.mp4")
         part.unlink(missing_ok=True)
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as tf:
@@ -495,6 +555,78 @@ def cmd_render_master(a):
         srv.shutdown()
 
     print(f"完成 Remotion Master 成片：{out.relative_to(proj)}（{media_duration(out):.2f}s）")
+
+
+# ---------- studio ----------
+def cmd_studio(a):
+    cli = ensure_remotion_installed()
+    proj = resolve_project(a.project)
+    edit = proj / "04_edit"
+    tl_path = Path(a.timeline) if a.timeline else edit / "timeline.json"
+    if not tl_path.is_absolute():
+        tl_path = proj / tl_path
+    derived = not tl_path.exists()
+    if derived and a.timeline:
+        die(f"找不到時間軸規格：{tl_path}")
+    if derived and not (edit / "剪輯表.csv").exists():
+        die(f"{edit} 沒有 timeline.json，也沒有 剪輯表.csv 可推導")
+    specs = [edit / n for n in (("剪輯表.csv", "動畫表.json") if derived else ())] + [edit / "edit_config.json", edit / "words.json"]
+    if not derived:
+        specs.append(tl_path)
+
+    # 預覽用的中繼檔（props、推導的 timeline、WebM 預覽檔）一律放系統暫存目錄，不寫入專案
+    cache = Path(tempfile.gettempdir()) / "lucis-studio-preview" / hashlib.sha256(str(proj).encode()).hexdigest()[:12]
+    cache.mkdir(parents=True, exist_ok=True)
+    props_file = cache / "props.json"
+    srv, base_url = start_asset_server(proj, cache)
+    sources: list[Path] = []
+
+    def stamp():
+        return [(p.stat().st_mtime_ns if p.exists() else 0) for p in specs + sources]
+
+    def build():
+        if derived:
+            tmp_tl = cache / "timeline.json"
+            r = run([sys.executable, "-I", str(ROOT / "scripts" / "engines" / "timeline_compiler.py"),
+                     "from-talkcut", str(proj), "--out", str(tmp_tl)], check=False)
+            if r.returncode != 0:
+                die(f"由 剪輯表.csv 推導時間軸失敗：\n{r.stderr or r.stdout}")
+            doc = json.loads(tmp_tl.read_text(encoding="utf-8"))
+        else:
+            doc = json.loads(tl_path.read_text(encoding="utf-8"))
+        props = build_master_props(proj, doc, base_url, preview_cache=cache)
+        # 重算過的動畫／素材檔也要觸發更新
+        sources[:] = [proj / c["source"] for tr in doc.get("video_tracks", []) for c in tr.get("clips", []) if c.get("source")]
+        props_file.write_text(json.dumps(props, ensure_ascii=False), encoding="utf-8")
+        print(f"預覽已更新：主畫面 {len(props['videoClips'])} 段、疊加 {len(props['overlayClips'])} 層、"
+              f"音訊 {len(props['audioClips'])} 段、總長 {props['durationSec']:.2f}s", flush=True)
+
+    try:
+        build()
+        last = stamp()
+        proc = subprocess.Popen([str(cli), "studio", "src/index.ts", f"--props={props_file}", f"--port={a.port}",
+                                 *([] if a.open else ["--no-open"])], cwd=REMOTION_DIR)
+        print("Remotion Studio 啟動中：開 MasterComposition 看全片；改 04_edit/ 規格檔或重算動畫，畫面會自動更新（Ctrl+C 結束）", flush=True)
+        try:
+            while proc.poll() is None:
+                time.sleep(1)
+                cur = stamp()
+                if cur == last:
+                    continue
+                try:
+                    build()
+                except SystemExit:
+                    pass  # die() 已印出原因；沿用上一版 props
+                except Exception as e:
+                    print(f"預覽更新失敗（沿用上一版）：{e}", file=sys.stderr, flush=True)
+                last = stamp()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+    finally:
+        srv.shutdown()
 
 
 # ---------- layout-qa ----------
@@ -668,6 +800,13 @@ def main():
     qa.add_argument("--out-dir", help="QA 截圖輸出目錄（預設暫存目錄）")
     qa.add_argument("--timeline", help="時間軸路徑")
     qa.set_defaults(fn=cmd_layout_qa)
+
+    sd = sp.add_parser("studio", help="開 Remotion Studio 即時預覽全片各層（不匯出、不寫入專案）")
+    sd.add_argument("project")
+    sd.add_argument("--timeline", help="時間軸路徑（預設 04_edit/timeline.json；口播案沒有時由 剪輯表.csv 推導）")
+    sd.add_argument("--port", type=int, default=3123, help="Studio 連接埠（預設 3123）")
+    sd.add_argument("--open", action="store_true", help="讓 Remotion 自動開系統瀏覽器（預設不開）")
+    sd.set_defaults(fn=cmd_studio)
 
     args = p.parse_args()
     args.fn(args)

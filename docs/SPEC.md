@@ -65,7 +65,7 @@
 | `profile` | string | 否 | 對應 `_profiles/<profile>` 名稱 |
 | `output.compositor` | `"ffmpeg" \| "remotion"` | 否 | 建議最終合成器（仍可手動指定呼叫任一編譯器） |
 | `pacing.max_shot_sec` | number | 否 | 若設定，`timeline_compiler.py lint` 會對超過此秒數的 V1 鏡頭發出 `[WARN]` |
-| `kinetic_subtitles` | object | 否 | Remotion `MasterComposition` 動態字幕設定（需先存在 `04_edit/words.json`）；`style` 可用 `"pop" \| "neon" \| "clean"` |
+| `kinetic_subtitles` | object | 否 | Remotion `MasterComposition` 動態字幕設定（需先存在 `04_edit/words.json`）；`style` 可用 `"pop" \| "neon" \| "clean" \| "static"`（`static`＝整句靜態字幕，`\|` 換行、無逐字動畫） |
 
 ### 2.2 `video_tracks[]` 與視訊片段（Video Clip）
 
@@ -124,6 +124,7 @@
 }
 ```
 - **DOM 排版自動探針契約（`layout-qa`）**：所有 Remotion 可讀字卡／字幕元件均須標註 `data-qa="<名稱>"` 並支援選填 `qa?: boolean` 與 `safeArea?: { left, right, top, bottom }`（9:16 預設安全邊界 `left=48, right=48, top=80, bottom=160`）。執行 `remotion_adapter.py layout-qa` 時注入 `{ qa: true }`，偵測 `OUT`（出安全區）、`CLIP`（overflow 裁切）、`SPILL`（子元素溢出）與 `OVERLAP`（非嵌套 `[data-qa]` 互撞），要求 `FAILS 0` 才放行全片渲染。
+- **Studio 即時預覽契約（`remotion_adapter.py studio`）**：唯讀預覽，不產生成片、不寫入專案。時間軸來源依序為 `--timeline` 指定檔 → `04_edit/timeline.json` → 由 `04_edit/剪輯表.csv`（＋`動畫表.json`、`edit_config.json`）即時推導；皆無則中止（exit `1`）。監看的檔案：時間軸來源、`edit_config.json`、`words.json` 與時間軸引用的素材檔。字幕：`kinetic_subtitles.enabled` 為真時同 `render-master`；否則若有 `words.json`，以其 `cues` 文字搭配 `edit_config.json` 的 `subtitle.top_y`／`size_px`／`box_left`／`box_right` 顯示 `static` 樣式。預覽模式下找不到的素材只印警告並略過（`render-master` 仍中止）。中繼檔位置：`<系統暫存目錄>/lucis-studio-preview/<專案路徑雜湊>/`。
 
 #### Higgsfield Generator
 ```json

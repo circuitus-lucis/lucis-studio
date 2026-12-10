@@ -8,6 +8,9 @@
 ## [Unreleased]
 
 ### Added
+- **產品與過程文件**：新增 `docs/plans/`（功能動工前的計畫；首份為共用操作面 v1），以及僅留本機、不入庫的 `docs/PRODUCT.md`（為誰做、需求與驗收標準）與 `docs/WORKLOG.md`（決策與教訓的日期紀錄）；`ARCHITECTURE.md` 新增 ADR-10（共用操作面，已決定未實作），`CLAUDE.md` 與 `README.md` 加入入口。
+- **Remotion Studio 即時預覽（`remotion_adapter.py studio <專案>`）**：不匯出就能在瀏覽器逐層看全片（主畫面／透明疊加／字幕／音訊各自一列、可拖時間軸與開關圖層）。執行期間監看 `04_edit/` 規格檔與疊加層素材，一有變動就重組 props，Studio 畫面約 1–2 秒內自動更新。口播案沒有 `timeline.json` 時由 `剪輯表.csv`＋`動畫表.json` 即時推導；瀏覽器無法播放的 ProRes 4444 疊加層自動轉成帶 alpha 的 WebM 預覽檔。props、推導的時間軸與預覽檔一律放系統暫存目錄，不寫入專案（ADR-09）。
+- **`KineticSubtitle` 的 `static` 樣式**：整句靜態字幕（`|` 換行、無逐字動畫），供 Studio 預覽口播案時對應 `talkcut` 燒錄的字幕稿文字與 `edit_config.json` 的字級／位置。
 - **`talkcut.py animate --subtitle`**：以無字幕粗剪為來源，疊完動畫後直接燒 `字幕.srt`，字幕永遠在最上層（動畫的半透明遮罩不再壓暗字幕），中間檔放暫存目錄、不進 `05_exports/`（ADR-08）。
 - **`talkcut.py subtitle` 每行字數檢查**：除了安全區寬度，也依 `edit_config.json` 的 `subtitle.max_chars_per_line` 檢查（全形 1、半形 0.5、空白不計），超限即中止並列出該行；`--subtitle` 模式在疊動畫前先檢查。
 - **Higgsfield 虛擬人 Soul ID 訓練與驗證（`higgsfield_adapter.py soul-create` / `soul-test`）**：
@@ -29,9 +32,11 @@
 - **常駐啟動上下文預算守門員（`scripts/check_context_budget.py`）**：自動檢查 `CLAUDE.md` 行數／大小、頂層自動發現 Skill 數量與 frontmatter 總量，以及 `scripts/engines/` 索引覆蓋率，防止系統隨規模擴張造成啟動上下文過載。
 
 ### Fixed
+- `timeline_compiler.py from-talkcut --out <專案外路徑>`：檔案已寫出卻在最後印訊息時因 `relative_to` 拋 `ValueError`，改為專案外路徑直接印絕對路徑。
 - `higgsfield_adapter.py`：`timeline.json` 的 `soul_id` 原以 Soul 模型參數清單（`higgsfield model get`）中沒有的 `soul_id` 傳遞，改為 Soul 模型實際參數 `custom_reference_id`。
 
 ### Changed
+- `remotion_adapter.py`：`render-master` 組 props 的邏輯抽成 `build_master_props()` 與 `studio` 共用（正式合成行為不變，缺素材仍中止）；本機素材伺服器新增選用的 `/cache/*` 唯讀路徑。
 - `talking-head-reel` 技能：字幕與動畫一律以無字幕粗剪為來源、字幕最後燒錄；新增句中短贅詞（0.3 秒內）下刀條件——前後都要有明顯安靜區，切完單獨重辨識，切不乾淨就保留。
 - **外部多包 Skill 漸進揭露重構**：將 14 包重複展開的官方 Remotion Skills 自頂層自動發現區 `.agents/skills/` 收斂至按需參考區 `docs/vendor-skills/remotion/`（由 `vfx-director` 按需載入），常駐啟動 Skill 數立刻由 20 個降至 7 個、啟動成本降回 O(1)。
 - 更新 `CLAUDE.md`、`docs/ARCHITECTURE.md` 與 `README.md`，納入三層漸進揭露預算規範。

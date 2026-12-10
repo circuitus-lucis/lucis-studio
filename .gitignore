@@ -65,3 +65,7 @@ node_modules/
 __pycache__/
 graphify-out/
 .impeccable/
+
+# 僅留本機的產品與過程文件（含個人工作細節，不推上公開倉庫）
+docs/PRODUCT.md
+docs/WORKLOG.md
