@@ -64,3 +64,4 @@ node_modules/
 .remotion/
 __pycache__/
 graphify-out/
+.impeccable/
