@@ -126,6 +126,22 @@
 - **DOM 排版自動探針契約（`layout-qa`）**：所有 Remotion 可讀字卡／字幕元件均須標註 `data-qa="<名稱>"` 並支援選填 `qa?: boolean` 與 `safeArea?: { left, right, top, bottom }`（9:16 預設安全邊界 `left=48, right=48, top=80, bottom=160`）。執行 `remotion_adapter.py layout-qa` 時注入 `{ qa: true }`，偵測 `OUT`（出安全區）、`CLIP`（overflow 裁切）、`SPILL`（子元素溢出）與 `OVERLAP`（非嵌套 `[data-qa]` 互撞），要求 `FAILS 0` 才放行全片渲染。
 - **Studio 即時預覽契約（`remotion_adapter.py studio`）**：唯讀預覽，不產生成片、不寫入專案。時間軸來源依序為 `--timeline` 指定檔 → `04_edit/timeline.json` → 由 `04_edit/剪輯表.csv`（＋`動畫表.json`、`edit_config.json`）即時推導；皆無則中止（exit `1`）。監看的檔案：時間軸來源、`edit_config.json`、`words.json` 與時間軸引用的素材檔。字幕：`kinetic_subtitles.enabled` 為真時同 `render-master`；否則若有 `words.json`，以其 `cues` 文字搭配 `edit_config.json` 的 `subtitle.top_y`／`size_px`／`box_left`／`box_right` 顯示 `static` 樣式。預覽模式下找不到的素材只印警告並略過（`render-master` 仍中止）。中繼檔位置：`<系統暫存目錄>/lucis-studio-preview/<專案路徑雜湊>/`。
 
+#### 共用操作面（`scripts/studio/surface.py`）
+- **`serve <專案> [--port 3210] [--timeline 路徑]`**：開本機操作面，只綁 `127.0.0.1`。專案有 `04_edit/timeline.json`（或以 `--timeline` 指定）時視為多軌時間軸類，否則以 `04_edit/剪輯表.csv` 視為口播類；兩者皆無則中止（exit `1`）。預覽沿用 `remotion_adapter.py` 的 props 組裝與 WebM 預覽檔；中繼檔放 `<系統暫存目錄>/lucis-studio-surface/<專案路徑雜湊>/`。永不寫入 `00_raw/` 與 `00_storyboard/`。
+- **使用者操作與寫入的檔案**：
+
+  | 操作（`op`） | 口播類寫入 | 多軌時間軸類寫入 | 之後自動執行 |
+  |---|---|---|---|
+  | `layer.update`（`id`、`start`、`duration`） | `動畫表.json` 對應項目的 `start`／`duration`（`duration` 不超過素材長度） | `timeline.json` 對應片段的 `timeline_start`／`duration` | 無 |
+  | `cue.update`（`index`、`text`） | `字幕稿.txt` 第 `index` 則（非空行，從 0 起算） | 同左（有 `字幕稿.txt` 時） | 無；時間沿用 `words.json` |
+  | `sentence.drop`（`file`、`start`、`end`） | `取捨.json` 的 `remove` 新增一筆，理由以「（手動）」開頭 | 不支援 | 重建 `候選片段.tsv`（舊檔備份至暫存目錄）→ `talkcut islands` → `table` |
+  | `sentence.restore`（`file`、`start`、`end`） | 自 `取捨.json` 的 `remove` 移除對應那一筆 | 不支援 | 同上 |
+
+- **剪接改變後的連動**：`sentence.*` 套用後，`動畫表.json` 每個項目的 `start` 依「該時刻對應的原始素材位置」換算到新的成片時間並寫回，另記一筆 `layer.shift`。字幕**不改寫** `words.json`：預覽時依同樣換算顯示，對應原始素材已被剪掉的字幕不顯示；定案前仍須重跑 `talkcut align`。失敗時 `取捨.json`、`候選片段.tsv`、`剪輯表.csv` 還原到操作前。
+- **`04_edit/改動紀錄.jsonl`**（每行一筆，只增不改）：`ts`（ISO 8601）、`actor`（`user` 操作面上的使用者／`system` 連動／`external` 規格檔被 AI 或其他程式直接修改／`ai` 已讀標記）、`op`、`target`，以及選填的 `before`、`after`、`note`。`external` 的差異由操作面執行期間每秒比對規格檔內容得出，僅在操作面執行時記錄。
+- **`changes <專案> [--all] [--ack]`**：列出最後一筆 `op: "ack"` 之後的紀錄；`--ack` 於列出後追加一筆已讀標記。AI 每次動手前先跑。
+- **預覽與成片的差異**：剪點殘音與切字、音量、圖片資訊卡的 `x`／`y`／`width` 位置皆不保證與成片一致。
+
 #### Higgsfield Generator
 ```json
 "fx_hf_01": {

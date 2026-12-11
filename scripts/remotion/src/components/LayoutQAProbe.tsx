@@ -46,7 +46,13 @@ export const LayoutQAProbe: React.FC<LayoutQAProbeProps> = ({
 }) => {
   const frame = useCurrentFrame();
   const { width, height } = useVideoConfig();
-  const inputProps = getInputProps() as { qa?: boolean; safeArea?: SafeAreaSpec };
+  // 在 <Player>（操作面）裡呼叫 getInputProps() 會丟錯；那裡不跑排版探針，視為沒有輸入參數
+  let inputProps: { qa?: boolean; safeArea?: SafeAreaSpec } = {};
+  try {
+    inputProps = getInputProps() as { qa?: boolean; safeArea?: SafeAreaSpec };
+  } catch {
+    inputProps = {};
+  }
   const active = enabled ?? Boolean(inputProps?.qa);
   const frameRef = useRef<HTMLDivElement>(null);
 

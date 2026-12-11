@@ -8,6 +8,8 @@
 ## [Unreleased]
 
 ### Added
+- **共用操作面（`scripts/studio/surface.py`，ADR-10）**：`serve <專案>` 開本機操作面（只綁 `127.0.0.1`），使用者與 AI 看同一份作品——即時預覽全片各層、句子清單（保留／刪除，附 AI 每一刀的理由，可勾選留刪）、時間軸（拖疊加層的出現時間與長度，可用數字微調）、字幕文字編輯、改動紀錄。使用者的操作寫回 `04_edit/` 規格檔（`取捨.json`／`動畫表.json`／`字幕稿.txt`／`timeline.json`）並記入 `04_edit/改動紀錄.jsonl`；刪句或恢復句子後自動重建剪輯表、平移後段疊加層並留紀錄；AI 直接改規格檔時畫面自動更新並記為外部改動。`changes <專案> [--ack]` 供 AI 動手前讀取使用者的改動。口播類與多軌時間軸類皆支援（後者無句子清單）。
+- **合作方式寫入規範**：`CLAUDE.md` 與 `talking-head-reel` 技能新增「第一版在操作面交付、一次只改一處、動手前先讀使用者改動、定案才匯出」。
 - **產品與過程文件**：新增 `docs/plans/`（功能動工前的計畫；首份為共用操作面 v1），以及僅留本機、不入庫的 `docs/PRODUCT.md`（為誰做、需求與驗收標準）與 `docs/WORKLOG.md`（決策與教訓的日期紀錄）；`ARCHITECTURE.md` 新增 ADR-10（共用操作面，已決定未實作），`CLAUDE.md` 與 `README.md` 加入入口。
 - **Remotion Studio 即時預覽（`remotion_adapter.py studio <專案>`）**：不匯出就能在瀏覽器逐層看全片（主畫面／透明疊加／字幕／音訊各自一列、可拖時間軸與開關圖層）。執行期間監看 `04_edit/` 規格檔與疊加層素材，一有變動就重組 props，Studio 畫面約 1–2 秒內自動更新。口播案沒有 `timeline.json` 時由 `剪輯表.csv`＋`動畫表.json` 即時推導；瀏覽器無法播放的 ProRes 4444 疊加層自動轉成帶 alpha 的 WebM 預覽檔。props、推導的時間軸與預覽檔一律放系統暫存目錄，不寫入專案（ADR-09）。
 - **`KineticSubtitle` 的 `static` 樣式**：整句靜態字幕（`|` 換行、無逐字動畫），供 Studio 預覽口播案時對應 `talkcut` 燒錄的字幕稿文字與 `edit_config.json` 的字級／位置。
@@ -32,6 +34,7 @@
 - **常駐啟動上下文預算守門員（`scripts/check_context_budget.py`）**：自動檢查 `CLAUDE.md` 行數／大小、頂層自動發現 Skill 數量與 frontmatter 總量，以及 `scripts/engines/` 索引覆蓋率，防止系統隨規模擴張造成啟動上下文過載。
 
 ### Fixed
+- `LayoutQAProbe`：在 `<Player>` 內呼叫 `getInputProps()` 會丟錯，導致操作面預覽全黑；改為取不到時視為沒有輸入參數（算圖與 `layout-qa` 行為不變）。
 - `timeline_compiler.py from-talkcut --out <專案外路徑>`：檔案已寫出卻在最後印訊息時因 `relative_to` 拋 `ValueError`，改為專案外路徑直接印絕對路徑。
 - `higgsfield_adapter.py`：`timeline.json` 的 `soul_id` 原以 Soul 模型參數清單（`higgsfield model get`）中沒有的 `soul_id` 傳遞，改為 Soul 模型實際參數 `custom_reference_id`。
 

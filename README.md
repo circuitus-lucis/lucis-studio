@@ -158,6 +158,15 @@ python3 -I scripts/archive_project.py projects/2026-12_日常分享限動 --keep
 | `extract-frame <專案> <來源> <秒數>` | 抽取無損單幀 PNG（供 Higgsfield 首尾幀橋接） |
 | `music <專案> <來源> <輸出>` | 自動循環／截斷配樂，支援說話側鏈閃避（ducking）與片尾淡出 |
 
+### 共用操作面 `scripts/studio/surface.py`
+```bash
+# 開本機操作面：即時預覽、勾選句子留刪（附理由）、拖動畫時間、改字幕；改動寫回規格檔
+python3 -I scripts/studio/surface.py serve <專案>
+# AI 每次動手前先讀使用者的手動改動；讀完加 --ack
+python3 -I scripts/studio/surface.py changes <專案>
+```
+使用者與 AI 看同一份作品：操作面上的每個動作都寫回 `04_edit/` 的規格檔並記入 `改動紀錄.jsonl`；AI 直接改規格檔時畫面自動更新。口播類與多軌時間軸類專案皆可用。
+
 ### 多分鏡・手繪分鏡・多引擎特效中控（`scripts/engines/`）
 > 完整架構設計與 Schema 欄位契約詳見 **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** 與 **[docs/SPEC.md](docs/SPEC.md)**。
 

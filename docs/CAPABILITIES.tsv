@@ -13,3 +13,4 @@ higgsfield_adapter	L5_engine	gen_vfx	scripts/engines/higgsfield_adapter.py	credi
 seam_qa	L4_qa	visual_qa	scripts/engines/seam_qa.py	free	mp4,timeline.json	seam_qa_png,qa_report	特效與切出鏡頭 4 幀接縫自檢、數值曝光／過曝檢測、卡幀偵測與 SFX 音訊能量稽核
 svgreel	L5_engine	vector_scene	scripts/svgreel/svgreel.py	free	shot_json,svg_atlas	9x16_mp4	《SVG 動畫圖鑑》互動向量場景虛擬時鐘逐幀運鏡錄製（CC BY 4.0）
 hyperframes	L5_engine	html_overlay	scripts/hyperframes/overlay_template.html	free	html_template	prores4444_mov	極輕量 2D HTML 概念字卡（舊 16:9 系列與簡單毛玻璃卡）
+surface	L4_harness	edit_surface	scripts/studio/surface.py	free	04_edit 規格檔	local_web_ui,改動紀錄.jsonl	共用操作面：使用者與 AI 看同一份作品；即時預覽、勾選句子留刪與理由、拖疊加層時間、改字幕，寫回規格檔並留改動紀錄；AI 動手前用 changes 讀使用者的改動
