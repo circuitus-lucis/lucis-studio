@@ -22,6 +22,7 @@ export interface KineticSubtitleProps {
   topY?: number;
   boxWidth?: number;
   fontSize?: number;
+  secondaryFontSize?: number;
   accentColor?: string;
   baseColor?: string;
   highlightWords?: string[];
@@ -35,6 +36,7 @@ export const KineticSubtitle: React.FC<KineticSubtitleProps> = ({
   topY = 1380,
   boxWidth = 820,
   fontSize = 56,
+  secondaryFontSize,
   accentColor = "#FFD84D",
   baseColor = "#FFFFFF",
   highlightWords = [],
@@ -50,6 +52,8 @@ export const KineticSubtitle: React.FC<KineticSubtitleProps> = ({
 
   // static：對應 talkcut 燒錄的靜態字幕（字幕稿校正後的整句文字，`|` 換行，無逐字動畫）
   if (styleMode === "static") {
+    // 雙語：「中文 // English」→ 英文另起一行、字級較小（對應 talkcut subtitle.secondary）
+    const [mainText, secondText] = activeCue.text.split(/\s*(?<!:)\/\/\s*/);
     return (
       <AbsoluteFill style={{ pointerEvents: "none" }}>
         <div
@@ -71,7 +75,13 @@ export const KineticSubtitle: React.FC<KineticSubtitleProps> = ({
             textShadow: "0 3px 8px rgba(0,0,0,0.6)",
           }}
         >
-          {activeCue.text.replace(/\|/g, "\n")}
+          {mainText.replace(/\|/g, "\n")}
+          {secondText && (
+            <div style={{ fontSize: secondaryFontSize ?? Math.round(fontSize * 0.7), fontFamily: '"Inter", "Helvetica Neue", sans-serif',
+              WebkitTextStroke: "4px #000000", marginTop: 6 }}>
+              {secondText}
+            </div>
+          )}
         </div>
         <LayoutQAProbe enabled={qa} />
       </AbsoluteFill>

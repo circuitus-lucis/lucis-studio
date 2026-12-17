@@ -509,6 +509,8 @@ def build_master_props(proj: Path, doc: dict, base_url: str, preview_cache: Path
         }
         if "box_left" in sc and "box_right" in sc:
             subtitles["boxWidth"] = sc["box_right"] - sc["box_left"]
+        if sc.get("secondary"):  # 雙語：「中文 // English」的英文字級
+            subtitles["secondaryFontSize"] = sc["secondary"]["size_px"]
 
     props = {
         "fps": fps,

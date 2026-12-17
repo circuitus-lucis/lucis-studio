@@ -6,6 +6,7 @@
   talkcut.py table <專案>               候選片段中 keep=1 的列 → 04_edit/剪輯表.csv（對齊到影格）
   talkcut.py render <專案> <vNN_描述>   依剪輯表出片 → 05_exports/vNN_描述.mp4
   talkcut.py align <專案> <成片名>      成片逐字時間對齊 04_edit/字幕稿.txt → 字幕.srt、逐句時間軸.md、words.json
+                                         雙語：每則寫「中文 // English」，只用中文對齊，英文排在中文下方（需設 subtitle.secondary）
   talkcut.py subtitle <專案> <來源> <輸出>  字幕.srt 燒進來源成片 → 05_exports/<輸出>.mp4（檢查安全區寬度與每行字數上限）
   talkcut.py animate <專案> <來源> <輸出> [--subtitle]  依 04_edit/動畫表.json 疊上透明動畫／圖片資訊卡或 cutaway B-roll → 05_exports/<輸出>.mp4
                                          --subtitle：來源用無字幕粗剪，疊完動畫直接燒字幕，中間檔不進 05_exports
@@ -433,6 +434,12 @@ def norm(s):
     return [c for c in s.lower() if c.isalnum()]
 
 
+def split_bilingual(line):
+    """字幕稿一則「中文 // English」→ (中文, 英文)；沒有 // 時英文為空字串。網址的 :// 不算分隔。"""
+    m = re.search(r"(?<!:)//", line)
+    return (line[:m.start()].strip(), line[m.end():].strip()) if m else (line.strip(), "")
+
+
 def fmt_srt(t):
     ms = int(round(t * 1000))
     return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
@@ -488,7 +495,20 @@ def cmd_align(p, name):
     if abs(float(rows[-1]["時間軸迄(秒)"]) - duration(video)) > 0.1:
         sys.exit(f"剪輯表總長和 {video.name} 不符，剪輯表可能已經改過")
     wc, wt = char_times(timeline_tokens(p))
-    cues = [(pi, line) for pi, b in enumerate(paras) for line in b]
+    # 雙語：每則「中文 // English」只拿中文對齊逐字稿，英文照抄進字幕
+    cues, seconds = [], []
+    for pi, b in enumerate(paras):
+        for line in b:
+            first, second = split_bilingual(line)
+            cues.append((pi, first))
+            seconds.append(second)
+    bilingual = bool((config(p).get("subtitle") or {}).get("secondary"))
+    if any(seconds) and not bilingual:
+        sys.exit("字幕稿有「// 英文」的雙語字幕，但 edit_config.json 沒設定 subtitle.secondary（第二語言的字級與字型）")
+    if bilingual:
+        missing = [line for (_, line), s in zip(cues, seconds) if not s]
+        if missing:
+            sys.exit("edit_config.json 設定了雙語字幕，但這些字幕沒有「// 英文」：" + "、".join(missing))
     cc, owner = [], []
     for ci, (_, line) in enumerate(cues):
         for c in norm(line):
@@ -516,14 +536,15 @@ def cmd_align(p, name):
             if ci + 1 < len(cues) and st[ci + 1] < e:
                 st[ci + 1] = e
         spans.append((pi, s, e))
-        srt.append(f"{ci + 1}\n{fmt_srt(s)} --> {fmt_srt(e)}\n{line.replace('|', chr(10))}\n")
+        text = line.replace("|", "\n") + (f"\n{seconds[ci]}" if seconds[ci] else "")  # 雙語時英文固定在最後一行
+        srt.append(f"{ci + 1}\n{fmt_srt(s)} --> {fmt_srt(e)}\n{text}\n")
     (p / "04_edit" / "字幕.srt").write_text("\n".join(srt), encoding="utf-8")
     md = [f"# 逐句時間軸（{name}）\n", "時間為成片時間。一段＝一句完整的話；字幕切法見 字幕稿.txt。\n",
           "| # | 起 | 迄 | 內容 |", "|---|---|---|---|"]
     for pi, b in enumerate(paras):
         ss = [s for q, s, _ in spans if q == pi]
         ee = [e for q, _, e in spans if q == pi]
-        parts = [re.sub(r"(?<=[？！])\|", "", ln).replace("|", "，") for ln in b]
+        parts = [re.sub(r"(?<=[？！])\|", "", ln).replace("|", "，") for ln in (split_bilingual(x)[0] for x in b)]
         text = "".join(x if x.endswith(("？", "！", "。", "）")) or i == len(parts) - 1 or parts[i + 1].startswith("（")
                        else x + "，" for i, x in enumerate(parts))
         md.append(f"| {pi + 1} | {fmt_mmss(min(ss))} | {fmt_mmss(max(ee))} | {text} |")
@@ -553,7 +574,8 @@ def cmd_align(p, name):
             "cue_index": ci,
         })
     cue_items = [
-        {"index": ci, "para_index": pi, "start": round(s, 3), "end": round(e, 3), "text": cues[ci][1]}
+        {"index": ci, "para_index": pi, "start": round(s, 3), "end": round(e, 3), "text": cues[ci][1],
+         **({"secondary": seconds[ci]} if seconds[ci] else {})}
         for ci, (pi, s, e) in enumerate(spans)
     ]
     words_doc = {
@@ -713,16 +735,20 @@ def line_chars(s):
 
 
 def subtitle_cues(p, st):
-    """讀 04_edit/字幕.srt → [(起, 迄, [行…])]，並檢查每行字數上限（subtitle.max_chars_per_line）。"""
+    """讀 04_edit/字幕.srt → [(起, 迄, [中文行…], 英文行)]，並檢查中文每行字數上限（subtitle.max_chars_per_line）。
+    設了 subtitle.secondary（雙語）時，每則最後一行是英文（align 寫入的固定位置）；否則英文行為空字串。"""
     blocks = (p / "04_edit" / "字幕.srt").read_text(encoding="utf-8").strip().split("\n\n")
+    bilingual = bool(st.get("secondary"))
     cues = []
     for b in blocks:
         ln = b.splitlines()
         a, e = [sum(float(x) * m for x, m in zip(t.replace(",", ".").split(":"), (3600, 60, 1))) for t in ln[1].split(" --> ")]
-        cues.append((a, e, ln[2:]))
+        if bilingual and len(ln) < 4:
+            sys.exit(f"雙語字幕第 {ln[0]} 則缺中文或英文行，請改 字幕稿.txt（中文 // English）後重跑 align")
+        cues.append((a, e, ln[2:-1], ln[-1]) if bilingual else (a, e, ln[2:], ""))
     max_chars = st.get("max_chars_per_line")
     if max_chars:
-        too_long = [f"{line}（{line_chars(line):g} 字）" for _, _, lines in cues for line in lines if line_chars(line) > max_chars]
+        too_long = [f"{line}（{line_chars(line):g} 字）" for _, _, lines, _ in cues for line in lines if line_chars(line) > max_chars]
         if too_long:
             sys.exit(f"超過每行 {max_chars} 字上限，未出片，請改 字幕稿.txt 斷行後重跑 align：" + "、".join(too_long))
     return cues
@@ -739,7 +765,14 @@ def cmd_subtitle(p, src_name, out_name, src=None):
     W = st["box_right"] - st["box_left"]
     lh = round(st["size_px"] * st["line_height"])
     shadow = st.get("shadow", False)
-    H = lh * 2 + st["stroke_px"] * 4 + (16 if shadow else 0)
+    main = (st["font"], st["size_px"], st["stroke_px"], st["color"])
+    sec = st.get("secondary") or {}
+    if sec:  # 雙語：英文一行排在中文兩行之下，字型字級可另設
+        sub = (sec.get("font", st["font"]), sec["size_px"], sec.get("stroke_px", st["stroke_px"]), sec.get("color", st["color"]))
+        y_sub = st["stroke_px"] * 2 + lh * 2 + sec.get("gap_px", 6)
+        H = y_sub + round(sec["size_px"] * st["line_height"]) + sub[2] * 2 + (16 if shadow else 0)
+    else:
+        H = lh * 2 + st["stroke_px"] * 4 + (16 if shadow else 0)
     fps, total = o["fps"], duration(src)
     snap = lambda t: round(t * fps) / fps
     with tempfile.TemporaryDirectory(prefix="talkcut-sub-") as tmp:
@@ -748,18 +781,18 @@ def cmd_subtitle(p, src_name, out_name, src=None):
         run(["magick", "-size", f"{W}x{H}", "xc:none", f"PNG32:{blank}"])  # 固定 RGBA，格式不一致會讓字幕軌壞掉
         too_wide = []
         def render(i_cue):
-            i, (_, _, lines) = i_cue
+            i, (_, _, lines, second) = i_cue
             f = tmp / f"c{i:04d}.png"
-            draw = ["-size", f"{W}x{H}", "xc:none", "-font", st["font"], "-pointsize", str(st["size_px"]),
-                    "-gravity", "north"]
+            draw = ["-size", f"{W}x{H}", "xc:none", "-gravity", "north"]
             y0 = st["stroke_px"] * 2 + (lh if len(lines) == 1 else 0)  # 單行時貼齊下面那一行的位置
-            for k, line in enumerate(lines):
-                y = y0 + k * lh
-                draw += ["-stroke", st["stroke_color"], "-strokewidth", str(st["stroke_px"] * 2), "-fill", st["stroke_color"],
-                         "-annotate", f"+0+{y}", line, "-stroke", "none", "-fill", st["color"], "-annotate", f"+0+{y}", line]
-                wpx = int(run(["magick", "-font", st["font"], "-pointsize", str(st["size_px"]), f"label:{line}",
+            rows = [(line, y0 + k * lh, main) for k, line in enumerate(lines)] + ([(second, y_sub, sub)] if second else [])
+            for line, y, (font, size, stroke, color) in rows:
+                draw += ["-font", font, "-pointsize", str(size),
+                         "-stroke", st["stroke_color"], "-strokewidth", str(stroke * 2), "-fill", st["stroke_color"],
+                         "-annotate", f"+0+{y}", line, "-stroke", "none", "-fill", color, "-annotate", f"+0+{y}", line]
+                wpx = int(run(["magick", "-font", font, "-pointsize", str(size), f"label:{line}",
                                "-format", "%w", "info:"]).stdout)
-                if wpx + st["stroke_px"] * 2 > W:
+                if wpx + stroke * 2 > W:
                     too_wide.append(f"{line}（{wpx}px）")
             if shadow:
                 # 基底空白畫布定死 W×H，文字圖層複製出柔和黑影再平鋪回 W×H
@@ -775,7 +808,7 @@ def cmd_subtitle(p, src_name, out_name, src=None):
         if too_wide:
             sys.exit("超出安全區寬度，未出片，請改 字幕稿.txt 斷行後重跑 align：" + "、".join(too_wide))
         lst, t = [], 0.0
-        for (a, e, _), f in zip(cues, pngs):
+        for (a, e, _, _), f in zip(cues, pngs):
             a, e = snap(a), snap(e)
             if a > t:
                 lst.append((blank, a - t))

@@ -2,7 +2,7 @@ id	layer	kind	script	cost	inputs	outputs	when_to_use
 init_project	L4_harness	lifecycle	scripts/init_project.py	free	profile,topic	project_skeleton	新專案開案必走（依 _profiles 建立標準目錄與唯讀保護）
 archive_project	L4_harness	lifecycle	scripts/archive_project.py	free	project,keep_mp4	archived_project	發布確認後乾跑預覽、trash 清理廢片快取並移入 _archive/
 check_context_budget	L4_harness	qa	scripts/check_context_budget.py	free	repo	budget_report	新增 Skill、引擎或發版前檢查常駐啟動上下文是否超標
-talkcut	L2_L5_core	video_speech	scripts/talkcut/talkcut.py	free	00_raw,取捨.json,字幕稿.txt	mp4,srt,words.json	口播轉錄、靜音粗剪、三視窗驗剪點、靜態字幕（寬度＋每行字數檢查）、資訊卡/cutaway（animate --subtitle 疊完直接燒字幕）、SFX、配樂閃避、座標格線與 Apple Vision 人臉安全區
+talkcut	L2_L5_core	video_speech	scripts/talkcut/talkcut.py	free	00_raw,取捨.json,字幕稿.txt	mp4,srt,words.json	口播轉錄、靜音粗剪、三視窗驗剪點、靜態字幕（寬度＋每行字數檢查；中文 // English 雙語）、資訊卡/cutaway（animate --subtitle 疊完直接燒字幕）、SFX、配樂閃避、座標格線與 Apple Vision 人臉安全區
 shot_logger	L2_perceive	video_vision	scripts/engines/shot_logger.py	free	00_raw	media_catalog.json,sheets	多分鏡/無聲 B-roll/多機位掃描建聯絡表、HDR/60fps 識別與音訊對齊
 storyboard_prep	L2_perceive	storyboard	scripts/engines/storyboard_prep.py	free	00_storyboard	storyboard_panels,storyboard.md,animatic	單格紙本手繪轉正、Divide-Blur 去陰影線稿淨化與免費動態草稿
 beat_detect	L2_perceive	audio_rhythm	scripts/engines/beat_detect.py	free	audio_file	beats.json	配樂 BPM、拍點、重拍與瞬態重擊分析（對拍切鏡與卡點特效用）

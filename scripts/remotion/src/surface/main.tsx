@@ -94,7 +94,7 @@ const CueRow: React.FC<{ cue: Cue; editable: boolean; limit: number | null; busy
   onSave: (index: number, text: string) => void; onSeek: (t: number) => void }> = ({ cue, editable, limit, busy, onSave, onSeek }) => {
   const [val, setVal] = useState(cue.text);
   useEffect(() => setVal(cue.text), [cue.text]);
-  const over = limit ? val.split("|").some((p) => lineUnits(p) > limit) : false;
+  const over = limit ? val.split(/(?<!:)\/\//)[0].split("|").some((p) => lineUnits(p) > limit) : false;  // 雙語時只算 // 前的中文
   const commit = () => { const v = val.trim(); if (v && v !== cue.text) onSave(cue.index, v); else setVal(cue.text); };
   return (
     <div className="row cue">
@@ -114,7 +114,7 @@ const CueList = React.memo(function CueList({ cues, editable, limit, busy, onSav
   if (!cues.length) return <div className="empty">這個專案還沒有字幕（需先跑字幕對齊）。</div>;
   return (
     <div className="list">
-      <div className="list-head"><span>共 {cues.length} 則 · 用 | 換行 · Enter 儲存</span></div>
+      <div className="list-head"><span>共 {cues.length} 則 · 用 | 換行 · 雙語用 // 接英文 · Enter 儲存</span></div>
       {cues.map((c) => <CueRow key={c.index} cue={c} editable={editable} limit={limit} busy={busy} onSave={onSave} onSeek={onSeek} />)}
     </div>
   );

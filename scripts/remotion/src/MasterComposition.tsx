@@ -31,6 +31,7 @@ export interface MasterCompositionProps {
     topY?: number;
     boxWidth?: number;
     fontSize?: number;
+    secondaryFontSize?: number;
     accentColor?: string;
     highlightWords?: string[];
     styleMode?: "pop" | "neon" | "clean" | "static";
@@ -122,6 +123,7 @@ export const MasterComposition: React.FC<MasterCompositionProps> = ({
           topY={subtitles.topY}
           boxWidth={subtitles.boxWidth}
           fontSize={subtitles.fontSize}
+          secondaryFontSize={subtitles.secondaryFontSize}
           accentColor={subtitles.accentColor}
           highlightWords={subtitles.highlightWords}
           styleMode={subtitles.styleMode}

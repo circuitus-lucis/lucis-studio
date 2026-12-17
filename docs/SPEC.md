@@ -258,6 +258,14 @@
 }
 ```
 - 連續英數自動合併為單詞，中文單字逐一對齊，直接相容 Remotion `KineticSubtitle` 與 `anchor_word` 查詢。
+- 雙語字幕時，`cues[].text` 只含中文，英文另存 `cues[].secondary`；`words` 只含中文字。
+
+### 3.3.1 雙語字幕（`字幕稿.txt` ＋ `edit_config.json` 的 `subtitle.secondary`）
+- **字幕稿寫法**：一則一行，`中文 // English`；中文仍可用 `|` 斷兩行，英文固定一行。`//` 前後空白可省；網址的 `://` 不視為分隔。
+- **設定**：`subtitle.secondary` 為物件時啟用，`size_px` 必填；`font`、`color`、`stroke_px` 未填時沿用中文設定，`gap_px`（中文兩行區與英文之間的距離）預設 `6`。英文排在中文兩行區之下，中文只有一行時貼齊下面那一行，英文位置固定。
+- **`talkcut align`**：只用中文對齊逐字稿；`字幕.srt` 每則最後一行是英文。
+- **`talkcut subtitle`**：每行字數上限只檢查中文；寬度檢查中英文都做（英文用 `secondary` 的字型字級量）。
+- **操作面**：字幕清單整行顯示與編輯 `中文 // English`，字數警告只算中文；預覽的 `static` 樣式把英文以 `secondary.size_px` 另起一行。
 
 ### 3.4 `04_edit/beats.json`（由 `beat_detect.py analyze` 產出）
 ```json
@@ -319,6 +327,8 @@
 |---|---|---:|
 | 任何成片輸出（`talkcut`、`timeline_compiler`、`remotion_adapter`、`storyboard_prep`、`svgreel`）遇到目標檔已存在 | 嚴禁覆蓋，中止並要求換新版本號（寫入採 `.part.*` 原子替換） | `1` |
 | `talkcut.py subtitle`／`animate --subtitle` 的字幕超出安全區寬度，或任一行超過 `edit_config.json` 的 `subtitle.max_chars_per_line`（全形字算 1、半形字算 0.5、空白不算） | 中止未出片並列出超限的行與字數（`--subtitle` 在疊動畫前就先檢查） | `1` |
+| `talkcut.py align` 遇到字幕稿有 `// 英文` 但 `edit_config.json` 沒設 `subtitle.secondary`，或已設 `secondary` 但有字幕缺英文 | 中止並列出缺英文的字幕，不寫出 `字幕.srt` | `1` |
+| `talkcut.py subtitle` 在雙語模式下遇到某則字幕缺中文或英文行 | 中止未出片 | `1` |
 | `timeline_compiler.py lint` 偵測到 `ERROR`（缺檔、未中選 generator、負長度） | 中止並列出全部錯誤（僅 `WARN` 則正常通過回 `0`） | `1` |
 | `remotion_adapter.py layout-qa` 偵測到任一 `OUT` / `CLIP` / `SPILL` / `OVERLAP` 或無探針回報 | 中止並印出違規幀號、具體違規項目與截圖路徑（全數通過回 `0`） | `1` |
 | `seam_qa.py exposure --strict` 偵測到過曝、死白、全黑、暗部發灰或對比過平 | 印出各幀亮度分位數與異常項目並中止（未帶 `--strict` 僅列印 `WARN` 回 `0`） | `1` |

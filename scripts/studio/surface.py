@@ -394,7 +394,7 @@ class Project:
                 write_text(path, "\n".join(lines))
                 self.mark_own(path)
                 limit = (self.config().get("subtitle") or {}).get("max_chars_per_line")
-                over = [p for p in new.split("|") if limit and subtitle_line_units(p) > limit]
+                over = [p for p in tc.split_bilingual(new)[0].split("|") if limit and subtitle_line_units(p) > limit]
                 note = f"有 {len(over)} 行超過每行 {limit} 字，燒字幕前需調整斷行" if over else ""
                 self.log("user", "cue.update", f"字幕第 {idx + 1} 則", before, new, note)
                 self.notice = note
