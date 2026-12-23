@@ -17,9 +17,9 @@
 | `02_graphics/` | 讀寫 | 資訊卡原圖、動畫／3D 場景原始碼、引擎生成 Takes | 保留原圖、原始碼（如 `scene.py`）與 `selected` Take；`trash` 廢片 Takes 與 `cards*`/`frames`/`renders`/`previews`/`.remotion`/`.hyperframes`/`node_modules` |
 | `03_audio/` | 讀寫 | 專案專屬配樂或音效 | 若為空目錄自動 `trash` |
 | `04_edit/` | 讀寫（核心規格） | 所有宣告式規格、逐字稿與記帳紀錄 | 保留規格檔；`trash` 可重建之 `media_index/`、`storyboard_panels/`、`frames/` |
-| `05_exports/` | 寫入（`-n` 禁覆蓋） | 交付審片版、Animatic、Proxy、FCPXML | 僅保留 `--keep` 指定之定稿，其餘 `trash` |
+| `05_exports/` | 寫入（`-n` 禁覆蓋） | 交付審片版、Animatic、Proxy、FCPXML | `--keep` 指定之定稿備份至 Google Drive 並核對後 `trash`；其餘 `trash` |
 | `06_publish/` | 讀寫 | 上架文案、封面素材 | 若為空目錄自動 `trash` |
-| `brief.md` | 讀寫 | 專案簡報與定位 | 自動回填發布日期並保留 |
+| `brief.md` | 讀寫 | 專案簡報與定位 | 自動回填發布日期與成片備份位置並保留 |
 
 ---
 
@@ -343,4 +343,6 @@
 | `blender_adapter.py status / still / render` 找不到本機 Blender 執行檔 | 提示安裝路徑或 `BLENDER_BIN` 環境變數並中止 | `2` |
 | `blender_adapter.py still / render` 等待全域 GPU 鎖（`/tmp/lucis-blender-gpu.lock`）逾時 | 中止並提示檢查殘留 Blender 程序（防止 GPU 併發崩潰） | `4` |
 | `blender_adapter.py render` 命中相同腳本＋參數 SHA-256 指紋且檔案存在（未加 `--force`） | 直接回傳快取檔路徑並同步 `rendered_file`，免重算 | `0` |
-| `archive_project.py` 未加 `--apply` | 嚴格乾跑預覽，不動任何檔案；加 `--apply` 一律使用 macOS `trash`（可復原），嚴格不動 `00_raw/` 與 `00_storyboard/` | `0` |
+| `archive_project.py` 未加 `--apply` | 嚴格乾跑預覽，不動任何檔案、不上傳；加 `--apply` 一律使用 macOS `trash`（可復原），嚴格不動 `00_raw/` 與 `00_storyboard/` | `0` |
+| `archive_project.py --apply` 成片備份（`rclone copyto --immutable` 至 `gdrive:lucis-studio/成片/<專案>/`）失敗、雲端已有同名但內容不同的檔案，或大小／MD5 核對不一致 | 在刪除任何本機檔案**之前**中止 | `1` |
+| `archive_project.py --backup-only --keep <檔名> [--apply]` | 只備份、核對並 `trash` 本機成片，不做其他清理與搬移；供已在 `_archive/` 的專案補做 | `0` |

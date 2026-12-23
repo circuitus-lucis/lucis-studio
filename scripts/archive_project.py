@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """archive_project：專案確認發布後的標準收尾與封存工具。
 
-預設為乾跑預覽（不刪不移），加上 --apply 才實際以 macOS trash 清理冗餘與中繼重剪檔，並整包移入 _archive/。
+預設為乾跑預覽（不刪不移不上傳）。加上 --apply 才實際執行：先把最終成片備份到 Google Drive 並核對 MD5，
+核對一致後才以 macOS trash 清理本機成片、冗餘與中繼重剪檔，並整包移入 _archive/。備份失敗就中止，本機檔案完全不動。
 
 用法：
   python3 -I scripts/archive_project.py <專案路徑> --keep <最終成片檔名> [--apply] [--date YYYY-MM-DD]
+  python3 -I scripts/archive_project.py <已封存專案> --keep <最終成片檔名> --backup-only [--apply]
 
 清理原則（防止反覆重剪、釋放空間，同時保留完整可追溯紀錄）：
-  - 保留：brief.md（自動回填發布日期）、04_edit/（剪法、逐字稿、timeline.json、media_catalog.json、storyboard.md、cost_log.jsonl）、05_exports/<最終成片>、02_graphics/ 原圖・動畫原始碼與中選 Takes。
+  - 保留：brief.md（自動回填發布日期）、04_edit/（剪法、逐字稿、timeline.json、media_catalog.json、storyboard.md、cost_log.jsonl）、02_graphics/ 原圖・動畫原始碼與中選 Takes。
+  - 備份：只上傳 --keep 指定的最終成片到 BACKUP_REMOTE；原始素材、逐字稿與其他檔案一律不上傳。
   - 清理（使用 trash，可自垃圾桶復原）：
+      0. 05_exports/<最終成片>（僅在雲端備份核對一致之後）
       1. 01_clips/（剪接中繼分段檔）
       2. 05_exports/ 內除了 --keep 以外的所有舊版本成片（含 Animatic 與 Proxy 預覽檔）
       3. 02_graphics/ 內的中繼生成目錄（cards/、cards_*/、frames/、renders/、previews/、node_modules/、.hyperframes/、.remotion/）與 timeline.json 中未中選的廢片 Takes
@@ -16,11 +20,12 @@
       5. 清理後變成空目錄的選用資料夾（02_graphics/、03_audio/、06_publish/）
   - 嚴格不動：00_raw/ 與 00_storyboard/（原始素材與紙本手繪原稿絕不自動刪除，僅列出大小）。
 """
-import argparse, datetime, json, re, shutil, subprocess, sys
+import argparse, datetime, hashlib, json, re, shutil, subprocess, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE_DIR = ROOT / "_archive"
+BACKUP_REMOTE = "gdrive:lucis-studio/成片"
 INTERMEDIATE_GFX_DIRS = {"cards", "frames", "renders", "previews", "node_modules", ".hyperframes", ".remotion"}
 INTERMEDIATE_EDIT_DIRS = {"media_index", "storyboard_panels", "frames"}
 
@@ -135,15 +140,81 @@ def update_brief_publish_info(proj: Path, keep_name: str, pub_date: str):
         bf.write_text(txt, encoding="utf-8")
 
 
+def rclone(*args) -> subprocess.CompletedProcess:
+    try:
+        return subprocess.run(["rclone", *args], capture_output=True, text=True)
+    except FileNotFoundError:
+        die("找不到 rclone，無法備份成片；本機檔案未動")
+
+
+def backup_target(proj: Path, keep_name: str) -> str:
+    return f"{BACKUP_REMOTE}/{proj.name}/{keep_name}"
+
+
+def backup_final(src: Path, target: str):
+    """上傳成片並核對大小與 MD5；任何一步不符就中止（呼叫端此時尚未刪除任何檔案）。"""
+    print(f"\n備份成片至 {target} …")
+    # --immutable：雲端已有同名但內容不同的檔案時拒絕覆蓋
+    up = rclone("copyto", "--immutable", str(src), target)
+    if up.returncode != 0:
+        die(f"備份上傳失敗，本機檔案未動：\n{up.stderr.strip()}")
+    st = rclone("lsjson", "--stat", "--hash", target)
+    try:
+        info = json.loads(st.stdout) if st.returncode == 0 else None
+    except json.JSONDecodeError:
+        info = None
+    if not info:
+        die(f"讀不到雲端備份檔，本機檔案未動：\n{st.stderr.strip()}")
+    with src.open("rb") as f:
+        local_md5 = hashlib.file_digest(f, "md5").hexdigest()
+    if info.get("Size") != src.stat().st_size or (info.get("Hashes") or {}).get("md5") != local_md5:
+        die("雲端備份與本機成片不一致，本機檔案未動")
+    print(f"備份核對一致（MD5 {local_md5}）")
+
+
+def record_backup(proj: Path, target: str):
+    bf = proj / "brief.md"
+    if not bf.exists():
+        return
+    txt = bf.read_text(encoding="utf-8")
+    if target in txt:
+        return
+    line = f"- 成片備份：`{target}`（{datetime.date.today():%Y-%m-%d} 核對一致，本機成片已清理）"
+    new, n = re.subn(r"^- 發布日期：.*$", lambda m: f"{m.group(0)}\n{line}", txt, count=1, flags=re.M)
+    bf.write_text(new if n else txt.rstrip("\n") + f"\n{line}\n", encoding="utf-8")
+
+
+def run_backup_only(proj: Path, keep_name: str, apply: bool):
+    src = proj / "05_exports" / keep_name
+    if not src.is_file():
+        die(f"找不到成片：{src}")
+    target = backup_target(proj, keep_name)
+    if not apply:
+        print(f"=== 乾跑預覽（未上傳、未刪除，加 --apply 才執行）：{proj.name} ===")
+        print(f"將備份並清理本機：05_exports/{keep_name}（{fmt_bytes(path_size(src))}） → {target}")
+        return
+    size = path_size(src)
+    backup_final(src, target)
+    subprocess.run(["trash", str(src)], check=True)
+    record_backup(proj, target)
+    print(f"完成：{proj.name} 本機成片已移至垃圾桶（{fmt_bytes(size)}）")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("project", help="進行中專案資料夾路徑（例如 projects/2026-12_日常分享限動）")
     p.add_argument("--keep", help="05_exports/ 中唯一要保留的最終發布檔名（例如 v04_定稿_字幕_資訊卡.mp4）")
     p.add_argument("--apply", action="store_true", help="實際執行 trash 清理並移至 _archive/（未加此參數為乾跑預覽）")
     p.add_argument("--date", default=datetime.date.today().strftime("%Y-%m-%d"), help="回填至 brief.md 的發布日期（預設今天）")
+    p.add_argument("--backup-only", action="store_true", help="只備份成片並清理本機成片，不做其他清理與搬移（供已在 _archive/ 的專案補做）")
     a = p.parse_args()
 
     proj = resolve_project(a.project)
+    if a.backup_only:
+        if not a.keep:
+            die("--backup-only 必須指定 --keep <檔名>")
+        run_backup_only(proj, a.keep, a.apply)
+        return
     exports = proj / "05_exports"
     if not a.keep:
         mp4s = sorted(f.name for f in exports.iterdir() if f.is_file() and f.suffix.lower() in {".mp4", ".mov"}) if exports.is_dir() else []
@@ -168,7 +239,8 @@ def main():
 
     mode_label = "執行清理與封存" if a.apply else "乾跑預覽（未動任何檔案，加 --apply 才執行）"
     print(f"=== {mode_label}：{proj.name} ===")
-    print(f"保留定稿：05_exports/{keep_name}（{fmt_bytes(path_size(kept_file))}）")
+    target = backup_target(proj, keep_name)
+    print(f"備份定稿：05_exports/{keep_name}（{fmt_bytes(path_size(kept_file))}） → {target}，核對一致後清理本機檔")
     print(f"保留紀錄：brief.md、04_edit/ 規格與逐字稿")
     if trash_list:
         print(f"\n將移至垃圾桶（trash），共可釋放 {fmt_bytes(total_reclaim)}：")
@@ -192,6 +264,11 @@ def main():
     if dst.exists():
         die(f"封存目標已存在：{dst}")
 
+    # 備份必須先成功並核對，之後才開始刪除任何檔案
+    backup_final(kept_file, target)
+    total_reclaim += path_size(kept_file)
+    trash_list.append((kept_file, "已備份的最終成片"))
+
     for t, _ in trash_list:
         subprocess.run(["trash", str(t)], check=True)
 
@@ -204,6 +281,7 @@ def main():
                 subprocess.run(["trash", str(d)], check=True)
 
     update_brief_publish_info(proj, keep_name, a.date)
+    record_backup(proj, target)
     ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
     shutil.move(str(proj), str(dst))
     print(f"\n完成封存：{dst.relative_to(ROOT)}（已釋放 {fmt_bytes(total_reclaim)}）")

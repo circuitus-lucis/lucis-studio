@@ -27,7 +27,7 @@ Lucis Studio 透過四個設計解法打破這個僵局：
    - **室內低頻清理（`voice_eq`）**：咖啡廳／室內近桌收音先濾掉冷氣與桌面 `<160Hz` 低頻轟鳴，再做 EBU R128 `-16 LUFS` 響度統一，不再出現「拉音量把底噪拉爆」的問題。
    - **雙語字幕（`字幕稿.txt` 寫 `中文 // English`）**：只用中文對齊時間，英文以較小字級排在中文下方，每行字數只算中文、寬度中英文都檢查。
    - **座標格線擺位（`talkcut grid`）**：抽幀疊上 100px 座標格線與字幕區導線，讓 AI 看圖精準擺放 9:16 圖片資訊卡與字卡，不遮臉、不撞字幕、不壓 IG 介面。
-   - **Local-First 與唯讀保護**：全程本機運行，零雲端上傳、零月費；原始素材 `00_raw/` 嚴格唯讀，個人素材與專案檔案完全由 `.gitignore` 隔離。
+   - **Local-First 與唯讀保護**：剪輯全程本機運行、零月費，唯一會上傳的是發布後的最終成片（備份到自己的 Google Drive）；原始素材 `00_raw/` 嚴格唯讀，個人素材與專案檔案完全由 `.gitignore` 隔離。
 
 ---
 
@@ -103,7 +103,7 @@ lucis-studio/
 │   └── svg-scene/
 ├── scripts/
 │   ├── init_project.py              # 依分線建立標準化新專案骨架
-│   ├── archive_project.py           # 發布後乾跑預覽、trash 清理冗餘檔並封存至 _archive/
+│   ├── archive_project.py           # 發布後乾跑預覽、成片備份至 Google Drive、trash 清理並封存至 _archive/
 │   ├── check_context_budget.py      # 常駐啟動上下文預算自動守門員（防 O(N) 膨脹）
 │   ├── engines/                     # 多分鏡與多引擎中控適配器
 │   │   ├── shot_logger.py           # AI 視覺場記聯絡表與多機位音訊對齊
@@ -136,7 +136,7 @@ python3 -I scripts/init_project.py --list
 # 建立新專案標準資料夾架構
 python3 -I scripts/init_project.py story-9x16 "日常分享限動" --prompt "本片專有名詞"
 
-# 發布後收尾：先乾跑預覽，確認留刪清單後再加 --apply 清理並封存至 _archive/
+# 發布後收尾：先乾跑預覽，確認清單後再加 --apply 備份成片（需 rclone 已設定 gdrive）、清理並封存至 _archive/
 python3 -I scripts/archive_project.py projects/2026-12_日常分享限動 --keep v04_定稿.mp4
 python3 -I scripts/archive_project.py projects/2026-12_日常分享限動 --keep v04_定稿.mp4 --apply
 ```

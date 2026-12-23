@@ -80,9 +80,10 @@ description: 把使用者自拍的口播素材（16:9 或 9:16 的 MOV/MP4，畫
 
 ## 9. 發布後收尾（標準化封存）
 - 使用者確認發布後才做。
-- 先跑乾跑預覽：`python3 -I scripts/archive_project.py <專案> --keep <最終成片檔名>`，向使用者呈現保留檔、將用 `trash` 清除的冗餘重剪檔（`01_clips/`、舊版成片、中繼卡片快取）與釋放空間。
+- 先跑乾跑預覽：`python3 -I scripts/archive_project.py <專案> --keep <最終成片檔名>`，向使用者呈現成片的備份位置、將用 `trash` 清除的檔案（`01_clips/`、舊版成片、中繼卡片快取）與釋放空間。
 - 使用者確認後執行 `python3 -I scripts/archive_project.py <專案> --keep <最終成片檔名> --apply`：
-  - 自動以 `trash`（非 `rm`）清理冗餘檔與空目錄、回填 `brief.md` 發布日期，並將整包移至 `_archive/`。
+  - 先把 `--keep` 的成片備份到 Google Drive（`gdrive:lucis-studio/成片/<專案>/`）並核對 MD5，一致才繼續；失敗就中止、本機不動，不可改用手動刪除。原始素材與逐字稿不上傳。
+  - 自動以 `trash`（非 `rm`）清理本機成片、冗餘檔與空目錄、回填 `brief.md` 發布日期，並將整包移至 `_archive/`。
   - 若使用者在 Meta Edits 加工後才發布，先請他匯出實際發布版放進 `05_exports/` 再指定為 `--keep`。
   - `00_raw/` 永遠不自動刪，由腳本印出大小與備份確認後可手動執行的 `trash` 指令交給使用者自行決定。
 - 最後 commit 封存紀錄。完成條件：`projects/` 只剩進行中的專案。
