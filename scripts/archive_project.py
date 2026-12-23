@@ -26,6 +26,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE_DIR = ROOT / "_archive"
 BACKUP_REMOTE = "gdrive:lucis-studio/成片"
+# rclone 共用的 Google API 額度常被限流，且多半卡在最後一段收尾；預設重試 10 次就會整支從頭重傳，
+# 提高次數讓它只重試被擋的那一段（rclone 每次會自行退避約 16 秒）。
+RCLONE_RETRY = ("--low-level-retries", "100")
 INTERMEDIATE_GFX_DIRS = {"cards", "frames", "renders", "previews", "node_modules", ".hyperframes", ".remotion"}
 INTERMEDIATE_EDIT_DIRS = {"media_index", "storyboard_panels", "frames"}
 
@@ -142,7 +145,7 @@ def update_brief_publish_info(proj: Path, keep_name: str, pub_date: str):
 
 def rclone(*args) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(["rclone", *args], capture_output=True, text=True)
+        return subprocess.run(["rclone", *RCLONE_RETRY, *args], capture_output=True, text=True)
     except FileNotFoundError:
         die("找不到 rclone，無法備份成片；本機檔案未動")
 
