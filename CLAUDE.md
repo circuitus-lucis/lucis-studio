@@ -7,8 +7,9 @@ AI Agent 原生的宣告式本地影音剪輯工作台（IG Reels、Stories、Sh
 - 使用者確認後，一律執行 `python3 -I scripts/init_project.py <profile> <主題> ...` 建立標準化的初始資料夾架構，再引導使用者放素材。
 
 ## 發布後收尾閘口（Post-Publish Archive Gate）
-- 只要使用者確認某專案「已發出／確定發布」，立刻先執行乾跑預覽：`python3 -I scripts/archive_project.py <專案> --keep <最終成片>`，列出將保留的定稿與將用 `trash` 清理的冗餘重剪檔（`01_clips/`、舊版成片、中繼卡片／聯絡表／未中選 Takes 快取）及可釋放空間。
-- 使用者點頭後加 `--apply` 執行清理、自動回填 `brief.md` 發布日期、整包移入 `_archive/` 並 commit；`00_raw/` 與 `00_storyboard/` 永遠不自動刪除，僅印出大小與備份確認後可手動執行的 `trash` 指令。
+- 使用者確認某專案「已發出／確定發布」，先乾跑：`python3 -I scripts/archive_project.py <專案> --keep <最終成片>`，列出保留項、清理項與可釋放空間。
+- 已出片的專案只需保留剪輯經驗（`04_edit/`、`brief.md`、動畫原始碼）與最終成片，其餘影音檔一律列入清理；`00_raw/` 仍由使用者自己刪。
+- 使用者點頭後加 `--apply` 以 `trash` 清理、回填發布日期、移入 `_archive/` 並 commit；`00_raw/` 與 `00_storyboard/` 永不自動刪除，只印大小與備份後可手動執行的 `trash` 指令。
 
 ## 付費生成點數閘口（Credit Gate，必走）
 - 凡會消耗付費／訂閱點數的外部引擎（如 `@higgsfield/cli`，直扣使用者年費點數且不適用網頁版 Unlimited 優惠），**嚴禁未經確認直接呼叫生成**。

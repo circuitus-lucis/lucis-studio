@@ -40,6 +40,7 @@
 - `higgsfield_adapter.py`：`timeline.json` 的 `soul_id` 原以 Soul 模型參數清單（`higgsfield model get`）中沒有的 `soul_id` 傳遞，改為 Soul 模型實際參數 `custom_reference_id`。
 
 ### Changed
+- **發布後收尾原則**：`CLAUDE.md` 明訂已出片的專案只保留剪輯經驗（`04_edit/`、`brief.md`、動畫原始碼）與最終成片，其餘影音檔一律列入清理；`00_raw/` 仍由使用者自己刪。為守住常駐預算，同段與腳本說明重複的清單改為精簡寫法，`archive_project.py` 行為不變。
 - `remotion_adapter.py`：`render-master` 組 props 的邏輯抽成 `build_master_props()` 與 `studio` 共用（正式合成行為不變，缺素材仍中止）；本機素材伺服器新增選用的 `/cache/*` 唯讀路徑。
 - `talking-head-reel` 技能：字幕與動畫一律以無字幕粗剪為來源、字幕最後燒錄；新增句中短贅詞（0.3 秒內）下刀條件——前後都要有明顯安靜區，切完單獨重辨識，切不乾淨就保留。
 - **外部多包 Skill 漸進揭露重構**：將 14 包重複展開的官方 Remotion Skills 自頂層自動發現區 `.agents/skills/` 收斂至按需參考區 `docs/vendor-skills/remotion/`（由 `vfx-director` 按需載入），常駐啟動 Skill 數立刻由 20 個降至 7 個、啟動成本降回 O(1)。
