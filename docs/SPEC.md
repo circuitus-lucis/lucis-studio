@@ -1,6 +1,6 @@
 # Lucis Studio 宣告式規格與介面契約（SPEC）
 
-> 適用版本：**`v0.2.x (Unreleased)`**  
+> 適用版本：**`v0.3.0`**  
 > 本文件定義 `04_edit/` 與 `_library/` 中所有宣告式檔案的正式 Schema、欄位語意、目錄唯讀邊界，以及各引擎工具的 Exit Code 安全契約。系統架構脈絡見 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 ---

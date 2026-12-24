@@ -1,6 +1,6 @@
 # Lucis Studio 系統架構與設計決策（ARCHITECTURE）
 
-> 適用版本：**`v0.2.x (Unreleased)`**  
+> 適用版本：**`v0.3.0`**  
 > 配套檔案：進行中的功能計畫見 [plans/](plans/)；產品需求（`PRODUCT.md`）與決策過程（`WORKLOG.md`）為僅留本機的文件，不在公開倉庫；所有 JSON / TSV / Markdown 欄位契約詳見 [SPEC.md](SPEC.md)；AI 執行憲法與安全閘口見 [CLAUDE.md](../CLAUDE.md)。
 
 ---

@@ -7,11 +7,19 @@
 
 ## [Unreleased]
 
+---
+
+## [0.3.0] - 2026-12-24
+
+**使用者與 AI 看同一份作品**：新增共用操作面與 Remotion Studio 即時預覽，不必每改一處就匯出整片；另加入雙語字幕、Blender 免費 3D、自動品管，以及發布後成片備份。
+
+> 升級注意：`archive_project.py --apply` 現在會先把成片備份到 Google Drive，需先安裝 `rclone` 並設定名為 `gdrive` 的遠端；未設定時會中止，不會刪除任何檔案。
+
 ### Added
 - **雙語字幕（`talkcut align`／`subtitle`＋操作面）**：`字幕稿.txt` 每則寫 `中文 // English`，`edit_config.json` 設 `subtitle.secondary`（英文字級、字型）即啟用。只用中文對齊逐字稿，英文排在中文下方、字級較小；每行字數上限只算中文，寬度中英文都檢查。操作面字幕清單可直接改英文，預覽同步顯示。
 - **共用操作面（`scripts/studio/surface.py`，ADR-10）**：`serve <專案>` 開本機操作面（只綁 `127.0.0.1`），使用者與 AI 看同一份作品——即時預覽全片各層、句子清單（保留／刪除，附 AI 每一刀的理由，可勾選留刪）、時間軸（拖疊加層的出現時間與長度，可用數字微調）、字幕文字編輯、改動紀錄。使用者的操作寫回 `04_edit/` 規格檔（`取捨.json`／`動畫表.json`／`字幕稿.txt`／`timeline.json`）並記入 `04_edit/改動紀錄.jsonl`；刪句或恢復句子後自動重建剪輯表、平移後段疊加層並留紀錄；AI 直接改規格檔時畫面自動更新並記為外部改動。`changes <專案> [--ack]` 供 AI 動手前讀取使用者的改動。口播類與多軌時間軸類皆支援（後者無句子清單）。
 - **合作方式寫入規範**：`CLAUDE.md` 與 `talking-head-reel` 技能新增「第一版在操作面交付、一次只改一處、動手前先讀使用者改動、定案才匯出」。
-- **產品與過程文件**：新增 `docs/plans/`（功能動工前的計畫；首份為共用操作面 v1），以及僅留本機、不入庫的 `docs/PRODUCT.md`（為誰做、需求與驗收標準）與 `docs/WORKLOG.md`（決策與教訓的日期紀錄）；`ARCHITECTURE.md` 新增 ADR-10（共用操作面，已決定未實作），`CLAUDE.md` 與 `README.md` 加入入口。
+- **產品與過程文件**：新增 `docs/plans/`（功能動工前的計畫；首份為共用操作面 v1），以及僅留本機、不入庫的 `docs/PRODUCT.md`（為誰做、需求與驗收標準）與 `docs/WORKLOG.md`（決策與教訓的日期紀錄）；`ARCHITECTURE.md` 新增 ADR-10（共用操作面），`CLAUDE.md` 與 `README.md` 加入入口。
 - **Remotion Studio 即時預覽（`remotion_adapter.py studio <專案>`）**：不匯出就能在瀏覽器逐層看全片（主畫面／透明疊加／字幕／音訊各自一列、可拖時間軸與開關圖層）。執行期間監看 `04_edit/` 規格檔與疊加層素材，一有變動就重組 props，Studio 畫面約 1–2 秒內自動更新。口播案沒有 `timeline.json` 時由 `剪輯表.csv`＋`動畫表.json` 即時推導；瀏覽器無法播放的 ProRes 4444 疊加層自動轉成帶 alpha 的 WebM 預覽檔。props、推導的時間軸與預覽檔一律放系統暫存目錄，不寫入專案（ADR-09）。
 - **`KineticSubtitle` 的 `static` 樣式**：整句靜態字幕（`|` 換行、無逐字動畫），供 Studio 預覽口播案時對應 `talkcut` 燒錄的字幕稿文字與 `edit_config.json` 的字級／位置。
 - **`talkcut.py animate --subtitle`**：以無字幕粗剪為來源，疊完動畫後直接燒 `字幕.srt`，字幕永遠在最上層（動畫的半透明遮罩不再壓暗字幕），中間檔放暫存目錄、不進 `05_exports/`（ADR-08）。
@@ -40,7 +48,7 @@
 - `higgsfield_adapter.py`：`timeline.json` 的 `soul_id` 原以 Soul 模型參數清單（`higgsfield model get`）中沒有的 `soul_id` 傳遞，改為 Soul 模型實際參數 `custom_reference_id`。
 
 ### Changed
-- **發布後收尾：成片備份到 Google Drive、本機不留**：`archive_project.py --apply` 先以 `rclone` 上傳最終成片至 `gdrive:lucis-studio/成片/<專案>/` 並核對大小與 MD5，一致後才清理本機檔案；失敗或雲端已有同名不同內容的檔案時中止、本機不動。備份位置寫入 `brief.md`。新增 `--backup-only` 供已封存專案補做。本機只留剪輯經驗（`04_edit/`、`brief.md`、動畫原始碼）；原始素材與逐字稿不上傳，`00_raw/` 仍由使用者自己刪。
+- **發布後收尾：成片備份到 Google Drive、本機不留**：`archive_project.py --apply` 先以 `rclone` 上傳最終成片至 `gdrive:lucis-studio/成片/<專案>/` 並核對大小與 MD5，一致後才清理本機檔案；失敗或雲端已有同名不同內容的檔案時中止、本機不動。`rclone` 低階重試提高至 100 次，避免大檔收尾被限流時整支重傳。備份位置寫入 `brief.md`。新增 `--backup-only` 供已封存專案補做。本機只留剪輯經驗（`04_edit/`、`brief.md`、動畫原始碼）；原始素材與逐字稿不上傳，`00_raw/` 仍由使用者自己刪。
 - `remotion_adapter.py`：`render-master` 組 props 的邏輯抽成 `build_master_props()` 與 `studio` 共用（正式合成行為不變，缺素材仍中止）；本機素材伺服器新增選用的 `/cache/*` 唯讀路徑。
 - `talking-head-reel` 技能：字幕與動畫一律以無字幕粗剪為來源、字幕最後燒錄；新增句中短贅詞（0.3 秒內）下刀條件——前後都要有明顯安靜區，切完單獨重辨識，切不乾淨就保留。
 - **外部多包 Skill 漸進揭露重構**：將 14 包重複展開的官方 Remotion Skills 自頂層自動發現區 `.agents/skills/` 收斂至按需參考區 `docs/vendor-skills/remotion/`（由 `vfx-director` 按需載入），常駐啟動 Skill 數立刻由 20 個降至 7 個、啟動成本降回 O(1)。

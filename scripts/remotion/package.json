@@ -1,7 +1,7 @@
 {
   "name": "lucis-studio-remotion",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Lucis Studio Remotion 程式化誇張特效、動態字幕與 Master Compositor 引擎",
   "engines": {
     "node": ">=22"
